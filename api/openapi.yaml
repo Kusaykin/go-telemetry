@@ -1,0 +1,367 @@
+openapi: 3.0.3
+
+info:
+  title: Сервер сбора метрик
+  version: 1.0.0
+  description: |
+    Принимает метрики от агента, хранит их и отдаёт по запросу.
+
+    **Типы метрик:** `gauge` — новое значение заменяет старое, `counter` — новое
+    значение прибавляется к старому.
+
+    **Сжатие.** Тело запроса можно сжать gzip и передать заголовок
+    `Content-Encoding: gzip`. Ответы `application/json` и `text/html` сжимаются, если
+    передан `Accept-Encoding: gzip`. Тело, которое не распаковывается как gzip, — `400`.
+
+    **Подпись.** Если сервер запущен с ключом, запросы на изменение метрик должны
+    содержать заголовок `HashSHA256`, а ответы сервера подписываются так же. Исключение —
+    `400` на тело, которое не распаковывается как gzip: этот ответ без подписи.
+
+servers:
+  - url: http://localhost:8080
+    description: адрес по умолчанию
+
+tags:
+  - name: update
+    description: Обновление метрик
+  - name: value
+    description: Чтение метрик
+  - name: service
+    description: Служебные запросы
+
+paths:
+  /update/{type}/{name}/{value}:
+    post:
+      tags: [update]
+      operationId: updateMetricByURL
+      summary: Обновить метрику значением из URL
+      description: Тело запроса пустое, поэтому и подпись считается от пустых данных.
+      parameters:
+        - $ref: '#/components/parameters/Type'
+        - $ref: '#/components/parameters/Name'
+        - name: value
+          in: path
+          required: true
+          description: Для `gauge` — конечное число, для `counter` — целое число int64.
+          schema:
+            type: string
+          example: '12.5'
+        - $ref: '#/components/parameters/Signature'
+      responses:
+        '200':
+          description: Метрика обновлена, тело ответа пустое.
+          headers:
+            HashSHA256:
+              $ref: '#/components/headers/Signature'
+        '400':
+          description: |
+            Неизвестный тип, некорректное значение, имя длиннее 255 символов, переполнение
+            `counter` или нет верной подписи.
+        '404':
+          description: Не указано имя метрики.
+        '500':
+          $ref: '#/components/responses/StorageError'
+
+  /update/:
+    post:
+      tags: [update]
+      operationId: updateMetric
+      summary: Обновить метрику
+      description: Работает и без косой черты в конце, `/update`.
+      parameters:
+        - $ref: '#/components/parameters/ContentEncoding'
+        - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Metric'
+            examples:
+              gauge:
+                $ref: '#/components/examples/Gauge'
+              counter:
+                $ref: '#/components/examples/Counter'
+      responses:
+        '200':
+          description: Метрика с новым значением. Для `counter` это накопленная сумма.
+          headers:
+            HashSHA256:
+              $ref: '#/components/headers/Signature'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Metric'
+              examples:
+                gauge:
+                  $ref: '#/components/examples/Gauge'
+                counter:
+                  summary: counter после двух запросов с delta 3
+                  value: {id: PollCount, type: counter, delta: 6}
+        '400':
+          description: |
+            Некорректный JSON или gzip, неизвестный тип, не задано значение, имя длиннее 255
+            символов, переполнение `counter` или нет верной подписи.
+        '404':
+          description: Пустой `id`.
+        '413':
+          description: |
+            Тело после распаковки больше 4 КБ.
+        '500':
+          $ref: '#/components/responses/StorageError'
+
+  /updates/:
+    post:
+      tags: [update]
+      operationId: updateMetrics
+      summary: Обновить пакет метрик
+      description: |
+        Пакет сохраняется целиком: если хотя бы одна метрика некорректна, не сохраняется ни
+        одна. Повторы допустимы: для `gauge` берётся последнее значение, для `counter` — сумма.
+      parameters:
+        - $ref: '#/components/parameters/ContentEncoding'
+        - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/Metric'
+            example:
+              - {id: Alloc, type: gauge, value: 12.5}
+              - {id: PollCount, type: counter, delta: 3}
+      responses:
+        '200':
+          description: Все метрики сохранены.
+          headers:
+            HashSHA256:
+              $ref: '#/components/headers/Signature'
+          content:
+            application/json:
+              schema:
+                type: object
+              example: {}
+        '400':
+          description: |
+            Некорректный JSON или gzip, некорректная метрика (в том числе с пустым `id`),
+            переполнение `counter` или нет верной подписи.
+        '413':
+          description: |
+            Тело после распаковки больше 1 МБ.
+        '500':
+          $ref: '#/components/responses/StorageError'
+
+  /value/{type}/{name}:
+    get:
+      tags: [value]
+      operationId: getMetricByURL
+      summary: Получить значение метрики текстом
+      parameters:
+        - $ref: '#/components/parameters/Type'
+        - $ref: '#/components/parameters/Name'
+      responses:
+        '200':
+          description: Значение метрики.
+          headers:
+            HashSHA256:
+              $ref: '#/components/headers/Signature'
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: '12.5'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/StorageError'
+
+  /value/:
+    post:
+      tags: [value]
+      operationId: getMetric
+      summary: Получить значение метрики
+      description: |
+        Работает и без косой черты в конце, `/value`. Подпись не требуется: запрос не меняет
+        метрики.
+      parameters:
+        - $ref: '#/components/parameters/ContentEncoding'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MetricQuery'
+      responses:
+        '200':
+          description: Метрика со значением.
+          headers:
+            HashSHA256:
+              $ref: '#/components/headers/Signature'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Metric'
+              examples:
+                gauge:
+                  $ref: '#/components/examples/Gauge'
+                counter:
+                  $ref: '#/components/examples/Counter'
+        '400':
+          description: Некорректный JSON или gzip.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          description: Тело после распаковки больше 4 КБ.
+        '500':
+          $ref: '#/components/responses/StorageError'
+
+  /:
+    get:
+      tags: [value]
+      operationId: listMetrics
+      summary: Страница со всеми метриками
+      responses:
+        '200':
+          description: HTML-страница, метрики отсортированы по имени.
+          headers:
+            HashSHA256:
+              $ref: '#/components/headers/Signature'
+          content:
+            text/html:
+              schema:
+                type: string
+        '500':
+          $ref: '#/components/responses/StorageError'
+
+  /ping:
+    get:
+      tags: [service]
+      operationId: ping
+      summary: Проверить доступность хранилища
+      responses:
+        '200':
+          description: Хранилище доступно. Если метрики хранятся в памяти или файле, ответ всегда такой.
+          headers:
+            HashSHA256:
+              $ref: '#/components/headers/Signature'
+        '500':
+          description: База данных недоступна или не ответила за секунду.
+
+components:
+  parameters:
+    Type:
+      name: type
+      in: path
+      required: true
+      description: Тип метрики.
+      schema:
+        $ref: '#/components/schemas/MetricType'
+    Name:
+      name: name
+      in: path
+      required: true
+      description: Имя метрики.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+      example: Alloc
+    ContentEncoding:
+      name: Content-Encoding
+      in: header
+      required: false
+      description: Передаётся, если тело запроса сжато.
+      schema:
+        type: string
+        enum: [gzip]
+    Signature:
+      name: HashSHA256
+      in: header
+      required: false
+      description: |
+        HMAC-SHA256 тела запроса в виде hex-строки, для gzip — от данных до сжатия.
+        Обязателен, если сервер запущен с ключом.
+      schema:
+        $ref: '#/components/schemas/Signature'
+
+  headers:
+    Signature:
+      description: HMAC-SHA256 тела ответа до сжатия. Есть, только если сервер запущен с ключом.
+      schema:
+        $ref: '#/components/schemas/Signature'
+
+  responses:
+    NotFound:
+      description: Метрики нет или её тип неизвестен.
+    StorageError:
+      description: Ошибка хранилища.
+
+  examples:
+    Gauge:
+      summary: gauge
+      value: {id: Alloc, type: gauge, value: 12.5}
+    Counter:
+      summary: counter
+      value: {id: PollCount, type: counter, delta: 3}
+
+  schemas:
+    MetricType:
+      type: string
+      enum: [gauge, counter]
+
+    Signature:
+      type: string
+      pattern: '^[0-9a-fA-F]{64}$'
+
+    Metric:
+      oneOf:
+        - $ref: '#/components/schemas/GaugeMetric'
+        - $ref: '#/components/schemas/CounterMetric'
+      discriminator:
+        propertyName: type
+        mapping:
+          gauge: '#/components/schemas/GaugeMetric'
+          counter: '#/components/schemas/CounterMetric'
+
+    GaugeMetric:
+      type: object
+      required: [id, type, value]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 255
+        type:
+          type: string
+          enum: [gauge]
+        value:
+          type: number
+          format: double
+
+    CounterMetric:
+      type: object
+      required: [id, type, delta]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 255
+        type:
+          type: string
+          enum: [counter]
+        delta:
+          type: integer
+          format: int64
+          description: В запросе — приращение, в ответе — накопленная сумма.
+
+    MetricQuery:
+      type: object
+      required: [id, type]
+      properties:
+        id:
+          type: string
+        type:
+          $ref: '#/components/schemas/MetricType'
+      example: {id: Alloc, type: gauge}

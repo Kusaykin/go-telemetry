@@ -3,6 +3,7 @@ package middleware_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Kusaykin/go-telemetry/internal/middleware"
@@ -64,4 +65,19 @@ func TestLogging(t *testing.T) {
 			assert.Equal(t, tt.wantSize, fields["size"])
 		})
 	}
+}
+
+func TestLoggingTruncatesClientData(t *testing.T) {
+	core, logs := observer.New(zapcore.DebugLevel)
+	h := middleware.Logging(zap.New(core))(http.NotFoundHandler())
+
+	req := httptest.NewRequest(http.MethodGet, "/"+strings.Repeat("a", 500_000), nil)
+	req.Method = strings.Repeat("M", 500_000)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	require.Equal(t, 1, logs.Len())
+	fields := logs.All()[0].ContextMap()
+
+	assert.Equal(t, "/"+strings.Repeat("a", 2047)+"…", fields["uri"])
+	assert.Equal(t, strings.Repeat("M", 32)+"…", fields["method"])
 }

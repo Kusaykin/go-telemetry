@@ -3,8 +3,8 @@ package handler
 import (
 	"errors"
 	"net/http"
-	"strings"
 
+	"github.com/Kusaykin/go-telemetry/internal/logger"
 	models "github.com/Kusaykin/go-telemetry/internal/model"
 	"go.uber.org/zap"
 )
@@ -18,7 +18,7 @@ func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 	metrics, err := decodeMetrics(w, r)
 	if err != nil {
 		status := decodeStatus(err)
-		h.log.Warn("updates: batch rejected", zap.Int("status", status), zap.String("error", truncate(err.Error())))
+		h.log.Warn("updates: batch rejected", zap.Int("status", status), zap.String("error", logger.Truncate(err.Error(), maxLogField)))
 		w.WriteHeader(status)
 		return
 	}
@@ -28,10 +28,10 @@ func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &invalid) {
 			h.log.Warn("updates: batch rejected",
 				zap.Int("status", http.StatusBadRequest),
-				zap.String("error", truncate(err.Error())),
+				zap.String("error", logger.Truncate(err.Error(), maxLogField)),
 				zap.Int("index", invalid.Index),
-				zap.String("id", truncate(invalid.Metric.ID)),
-				zap.String("type", truncate(invalid.Metric.MType)),
+				zap.String("id", logger.Truncate(invalid.Metric.ID, maxLogField)),
+				zap.String("type", logger.Truncate(invalid.Metric.MType, maxLogField)),
 			)
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -48,12 +48,5 @@ func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("{}"))
 }
 
+// maxLogField ограничивает в логе поля, которые приходят от клиента, в байтах.
 const maxLogField = 256
-
-func truncate(s string) string {
-	if len(s) <= maxLogField {
-		return s
-	}
-
-	return strings.ToValidUTF8(s[:maxLogField], "") + "…"
-}
