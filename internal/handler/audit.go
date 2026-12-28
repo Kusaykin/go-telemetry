@@ -27,8 +27,7 @@ func (h *Handler) audit(r *http.Request, names ...string) {
 
 func uniqueNames(metrics []models.Metrics) []string {
 	var names []string
-
-	seen := make(map[string]struct{})
+	seen := make(map[string]struct{}, len(metrics))
 	for _, m := range metrics {
 		if _, ok := seen[m.ID]; ok {
 			continue

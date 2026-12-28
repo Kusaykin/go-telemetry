@@ -3,17 +3,19 @@ package handler
 import (
 	"bytes"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/mailru/easyjson"
 
+	"github.com/Kusaykin/go-telemetry/internal/bufpool"
 	models "github.com/Kusaykin/go-telemetry/internal/model"
 )
 
 const (
 	maxBodySize      = 4 << 10
 	maxBatchBodySize = 1 << 20
+
+	batchCapacity = 64
 )
 
 var errNullBody = errors.New("body is null")
@@ -27,7 +29,7 @@ func decodeMetric(w http.ResponseWriter, r *http.Request) (models.Metrics, error
 }
 
 func decodeMetrics(w http.ResponseWriter, r *http.Request) (models.MetricsList, error) {
-	var batch models.MetricsList
+	batch := make(models.MetricsList, 0, batchCapacity)
 
 	err := decodeBody(w, r, maxBatchBodySize, &batch)
 
@@ -35,11 +37,14 @@ func decodeMetrics(w http.ResponseWriter, r *http.Request) (models.MetricsList, 
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, v easyjson.Unmarshaler) error {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	if err != nil {
+	buf := bufpool.Get()
+	defer bufpool.Put(buf)
+
+	if _, err := buf.ReadFrom(http.MaxBytesReader(w, r.Body, limit)); err != nil {
 		return err
 	}
 
+	body := buf.Bytes()
 	if bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
 		return errNullBody
 	}

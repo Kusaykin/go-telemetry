@@ -210,11 +210,23 @@ func TestRunFailsOnBusyAddress(t *testing.T) {
 
 func TestRunSavesOnShutdown(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.json")
-	cfg := config.Server{Address: "127.0.0.1:0", StoreInterval: time.Hour, FileStoragePath: path}
+	cfg := config.Server{Address: freeAddress(t), StoreInterval: time.Hour, FileStoragePath: path}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, cfg, zap.NewNop()) }()
+
+	require.Eventually(t, func() bool {
+		resp, err := http.Post("http://"+cfg.Address+"/update/gauge/Alloc/12.5", "text/plain", nil)
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+
+		return resp.StatusCode == http.StatusOK
+	}, 5*time.Second, 10*time.Millisecond)
 
 	cancel()
 
@@ -227,7 +239,46 @@ func TestRunSavesOnShutdown(t *testing.T) {
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err, "при завершении метрики должны сохраняться в файл")
-	assert.JSONEq(t, "[]", string(data))
+	assert.JSONEq(t, `[{"id":"Alloc","type":"gauge","value":12.5}]`, string(data))
+}
+
+func TestRunWithoutUpdatesKeepsSavedMetrics(t *testing.T) {
+	const saved = `[{"id":"Alloc","type":"gauge","value":1}]`
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+	busy := l.Addr().String()
+
+	tests := []struct {
+		name    string
+		cfg     config.Server
+		wantErr bool
+	}{
+		{"обычная остановка", config.Server{Address: "127.0.0.1:0"}, false},
+		{"занят основной порт", config.Server{Address: busy}, true},
+		{"занят порт pprof", config.Server{Address: "127.0.0.1:0", PprofAddress: busy}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "metrics.json")
+			require.NoError(t, os.WriteFile(path, []byte(saved), 0o644))
+
+			cfg := tt.cfg
+			cfg.StoreInterval, cfg.FileStoragePath = time.Hour, path
+
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+
+			err := run(ctx, cfg, zap.NewNop())
+			assert.Equal(t, tt.wantErr, err != nil, "%v", err)
+
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, saved, string(data))
+		})
+	}
 }
 
 func TestInflightWaitsForRunningHandlers(t *testing.T) {

@@ -14,7 +14,7 @@ func NewRouter(s Storage, db Pinger, log *zap.Logger, key string, auditor Audito
 	signResponse, verifyRequest := passThrough, passThrough
 	if key != "" {
 		k := []byte(key)
-		signResponse, verifyRequest = middleware.SignResponse(k), middleware.VerifyRequest(k)
+		signResponse, verifyRequest = middleware.SignResponse(k), middleware.VerifyRequest(k, maxBatchBodySize)
 	}
 
 	r := chi.NewRouter()

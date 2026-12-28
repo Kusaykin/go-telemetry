@@ -122,3 +122,19 @@ func TestAuditIPAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestAuditEventDoesNotKeepBatchCapacity(t *testing.T) {
+	const metric = `{"id":"Alloc","type":"gauge","value":1}`
+
+	auditor := &fakeAuditor{}
+	router := handler.NewRouter(newFakeStorage(), nil, zap.NewNop(), "", auditor)
+
+	body := "[" + strings.Repeat(metric+",", 9999) + metric + "]"
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/updates/", strings.NewReader(body)))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Len(t, auditor.events, 1)
+	assert.Equal(t, []string{"Alloc"}, auditor.events[0].Metrics)
+	assert.LessOrEqual(t, cap(auditor.events[0].Metrics), 2, "событие ждёт в очереди и не должно удерживать память под весь пакет")
+}

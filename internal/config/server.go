@@ -17,6 +17,7 @@ const (
 	envDatabaseDSN     = "DATABASE_DSN"
 	envAuditFile       = "AUDIT_FILE"
 	envAuditURL        = "AUDIT_URL"
+	envPprofAddress    = "PPROF_ADDRESS"
 )
 
 type Server struct {
@@ -28,6 +29,7 @@ type Server struct {
 	Key             string
 	AuditFile       string
 	AuditURL        string
+	PprofAddress    string
 }
 
 func DefaultServer() Server {
@@ -56,6 +58,8 @@ func LoadServer(args []string, lookup LookupEnv, errOut io.Writer) (Server, erro
 		"`путь` к файлу, в который дописываются события аудита (пусто — не писать)")
 	fs.stringVar(&cfg.AuditURL, "audit-url", envAuditURL,
 		"полный `URL`, на который отправляются события аудита (пусто — не отправлять)")
+	fs.stringVar(&cfg.PprofAddress, "pprof-address", envPprofAddress,
+		"`адрес` отдельного HTTP-сервера с профилями pprof (пусто — выключен)")
 
 	if err := fs.parse(args, lookup); err != nil {
 		return Server{}, err

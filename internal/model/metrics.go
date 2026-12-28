@@ -137,7 +137,7 @@ func Collapse(metrics []Metrics) (map[string]float64, map[string]int64, error) {
 		return nil, nil, err
 	}
 
-	gauges := make(map[string]float64)
+	gauges := make(map[string]float64, len(metrics))
 	counters := make(map[string]int64)
 
 	for _, m := range metrics {

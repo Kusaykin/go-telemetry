@@ -316,3 +316,31 @@ func TestLoadServerAuditURLErrorHidesValue(t *testing.T) {
 
 	assert.NotContains(t, out.String(), "hidden-part", "в URL может быть токен")
 }
+
+func TestLoadServerPprofAddress(t *testing.T) {
+	const (
+		addr1 = "localhost:6060"
+		addr2 = "localhost:7070"
+	)
+
+	tests := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{"по умолчанию выключен", nil, nil, ""},
+		{"флаг", []string{"--pprof-address=" + addr1}, nil, addr1},
+		{"только env", nil, map[string]string{"PPROF_ADDRESS": addr2}, addr2},
+		{"env приоритетнее флага", []string{"--pprof-address", addr1}, map[string]string{"PPROF_ADDRESS": addr2}, addr2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.PprofAddress)
+		})
+	}
+}

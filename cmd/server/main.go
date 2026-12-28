@@ -90,6 +90,10 @@ func run(ctx context.Context, cfg config.Server, log *zap.Logger) error {
 		return store.Run(gctx)
 	})
 
+	if cfg.PprofAddress != "" {
+		servePprof(gctx, g, cfg.PprofAddress)
+	}
+
 	g.Go(func() error {
 		<-gctx.Done()
 		log.Info("shutting down server")
@@ -241,6 +245,7 @@ func logStartup(cfg config.Server, log *zap.Logger) {
 		zap.Bool("signing", cfg.Key != ""),
 		zap.String("audit_file", cfg.AuditFile),
 		zap.Bool("audit_url", cfg.AuditURL != ""),
+		zap.String("pprof_address", cfg.PprofAddress),
 	}
 
 	fileFields := []zap.Field{

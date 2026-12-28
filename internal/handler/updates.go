@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	models "github.com/Kusaykin/go-telemetry/internal/model"
 	"go.uber.org/zap"
@@ -12,7 +13,7 @@ func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 	metrics, err := decodeMetrics(w, r)
 	if err != nil {
 		status := decodeStatus(err)
-		h.log.Warn("updates: batch rejected", zap.Int("status", status), zap.Error(err))
+		h.log.Warn("updates: batch rejected", zap.Int("status", status), zap.String("error", truncate(err.Error())))
 		w.WriteHeader(status)
 		return
 	}
@@ -22,10 +23,10 @@ func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &invalid) {
 			h.log.Warn("updates: batch rejected",
 				zap.Int("status", http.StatusBadRequest),
-				zap.Error(err),
+				zap.String("error", truncate(err.Error())),
 				zap.Int("index", invalid.Index),
-				zap.String("id", invalid.Metric.ID),
-				zap.String("type", invalid.Metric.MType),
+				zap.String("id", truncate(invalid.Metric.ID)),
+				zap.String("type", truncate(invalid.Metric.MType)),
 			)
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -40,4 +41,14 @@ func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("{}"))
+}
+
+const maxLogField = 256
+
+func truncate(s string) string {
+	if len(s) <= maxLogField {
+		return s
+	}
+
+	return strings.ToValidUTF8(s[:maxLogField], "") + "…"
 }

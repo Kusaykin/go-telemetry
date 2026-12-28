@@ -189,13 +189,14 @@ func (s *FileStorage) Save() error {
 	return nil
 }
 
-// Close сохраняет метрики при штатном завершении сервера.
 func (s *FileStorage) Close() error {
+	if !s.dirty.Load() {
+		return nil
+	}
+
 	return s.Save()
 }
 
-// TempPath возвращает путь временного файла, через который FileStorage
-// сохраняет метрики в path. При каждом сохранении этот файл перезаписывается.
 func TempPath(path string) string {
 	return path + ".tmp"
 }

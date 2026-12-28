@@ -18,6 +18,8 @@ const (
 	testKey      = "secret"
 	testReqBody  = `{"id":"PollCount","type":"counter","delta":1}`
 	testRespBody = `{"id":"PollCount","type":"counter","delta":5}`
+
+	testBodyLimit = 1 << 10
 )
 
 func echoHandler(called *bool, got *string) http.Handler {
@@ -33,7 +35,7 @@ func echoHandler(called *bool, got *string) http.Handler {
 }
 
 func signedRoute(key []byte, next http.Handler) http.Handler {
-	return SignResponse(key)(VerifyRequest(key)(next))
+	return SignResponse(key)(VerifyRequest(key, testBodyLimit)(next))
 }
 
 func TestVerifyRequest(t *testing.T) {
@@ -77,6 +79,48 @@ func TestVerifyRequest(t *testing.T) {
 			assert.Equal(t, testReqBody, got, "обработчик должен получить исходное тело")
 			assert.Equal(t, testRespBody, rec.Body.String())
 			assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+		})
+	}
+}
+
+func TestVerifyRequestLimitsBody(t *testing.T) {
+	key := []byte(testKey)
+
+	tests := []struct {
+		name string
+		size int
+		sum  func(body []byte) string
+		want int
+	}{
+		{"ровно лимит", testBodyLimit, func(b []byte) string { return sign.Sum(b, key) }, http.StatusOK},
+		{"больше лимита, подпись верная", testBodyLimit + 1, func(b []byte) string { return sign.Sum(b, key) }, http.StatusRequestEntityTooLarge},
+		{"больше лимита, подпись неверная", 1 << 20, func([]byte) string { return "00" }, http.StatusRequestEntityTooLarge},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := bytes.Repeat([]byte("a"), tt.size)
+
+			var zipped bytes.Buffer
+			zw := gzip.NewWriter(&zipped)
+			_, err := zw.Write(body)
+			require.NoError(t, err)
+			require.NoError(t, zw.Close())
+
+			req := httptest.NewRequest(http.MethodPost, "/", &zipped)
+			req.Header.Set("Content-Encoding", "gzip")
+			req.Header.Set(sign.Header, tt.sum(body))
+
+			var called bool
+			var got string
+			rec := httptest.NewRecorder()
+			Gzip(signedRoute(key, echoHandler(&called, &got))).ServeHTTP(rec, req)
+
+			assert.Equal(t, tt.want, rec.Code)
+			assert.Equal(t, tt.want == http.StatusOK, called)
+			if called {
+				assert.Equal(t, string(body), got)
+			}
 		})
 	}
 }
