@@ -19,11 +19,12 @@ type Storage interface {
 }
 
 type Handler struct {
-	store Storage
-	db    Pinger
-	log   *zap.Logger
+	store   Storage
+	db      Pinger
+	log     *zap.Logger
+	auditor Auditor
 }
 
-func New(store Storage, db Pinger, log *zap.Logger) *Handler {
-	return &Handler{store: store, db: db, log: log}
+func New(store Storage, db Pinger, log *zap.Logger, auditor Auditor) *Handler {
+	return &Handler{store: store, db: db, log: log, auditor: auditor}
 }

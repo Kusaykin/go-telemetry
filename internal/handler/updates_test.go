@@ -118,7 +118,7 @@ func TestUpdatesLogsRejectReason(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/updates/", strings.NewReader(tt.body))
 			rec := httptest.NewRecorder()
 
-			handler.NewRouter(newFakeStorage(), nil, zap.New(core), "").ServeHTTP(rec, req)
+			handler.NewRouter(newFakeStorage(), nil, zap.New(core), "", nil).ServeHTTP(rec, req)
 
 			entries := logs.FilterMessage("updates: batch rejected").All()
 			require.Len(t, entries, 1)
@@ -150,7 +150,7 @@ func TestUpdatesGzip(t *testing.T) {
 	req.Header.Set("Content-Encoding", "gzip")
 	rec := httptest.NewRecorder()
 
-	handler.NewRouter(store, nil, zap.NewNop(), "").ServeHTTP(rec, req)
+	handler.NewRouter(store, nil, zap.NewNop(), "", nil).ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, int64(5), store.counters["PollCount"])
@@ -184,7 +184,7 @@ func TestUpdatesSigned(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 
-			handler.NewRouter(store, nil, zap.NewNop(), key).ServeHTTP(rec, req)
+			handler.NewRouter(store, nil, zap.NewNop(), key, nil).ServeHTTP(rec, req)
 
 			require.Equal(t, tt.want, rec.Code)
 			assert.Equal(t, tt.wantDelta, store.counters["PollCount"])
@@ -224,7 +224,7 @@ func TestRouterUnsignedWithKey(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 
-			handler.NewRouter(store, nil, zap.NewNop(), key).ServeHTTP(rec, req)
+			handler.NewRouter(store, nil, zap.NewNop(), key, nil).ServeHTTP(rec, req)
 
 			require.Equal(t, tt.want, rec.Code)
 			assert.Equal(t, 12.5, store.gauges["Alloc"], "неподписанный запрос не должен менять метрики")

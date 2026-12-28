@@ -194,8 +194,14 @@ func (s *FileStorage) Close() error {
 	return s.Save()
 }
 
+// TempPath возвращает путь временного файла, через который FileStorage
+// сохраняет метрики в path. При каждом сохранении этот файл перезаписывается.
+func TempPath(path string) string {
+	return path + ".tmp"
+}
+
 func writeFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
-	tmpPath := path + ".tmp"
+	tmpPath := TempPath(path)
 
 	tmp, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {

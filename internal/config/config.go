@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -159,6 +160,7 @@ var (
 	errNegative       = errors.New("не должно быть отрицательным")
 	errTooLarge       = errors.New("должно быть не больше")
 	errTooManySeconds = fmt.Errorf("должно быть не больше %d", maxSeconds)
+	errNotHTTPURL     = errors.New("ожидается полный URL вида http://host/path или https://host/path")
 )
 
 func (v *secondsValue) Set(s string) error {
@@ -263,4 +265,13 @@ func (v *boundedIntValue) Set(s string) error {
 
 func (v *boundedIntValue) errTooLarge() error {
 	return fmt.Errorf("%w %d", errTooLarge, v.limit)
+}
+
+func validateHTTPURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errNotHTTPURL
+	}
+
+	return nil
 }

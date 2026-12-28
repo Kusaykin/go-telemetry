@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
@@ -45,6 +46,8 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.audit(r, strings.Clone(name))
+
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 }
@@ -77,6 +80,8 @@ func (h *Handler) UpdateJSON(w http.ResponseWriter, r *http.Request) {
 		m.Delta = &delta
 		m.Value = nil
 	}
+
+	h.audit(r, m.ID)
 
 	writeJSON(w, m)
 }

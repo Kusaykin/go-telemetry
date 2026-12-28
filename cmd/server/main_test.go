@@ -22,7 +22,7 @@ import (
 )
 
 func TestNewServer(t *testing.T) {
-	srv := newServer(config.Server{Address: "127.0.0.1:9090"}, repository.NewMemStorage(), nil, zap.NewNop())
+	srv := newServer(config.Server{Address: "127.0.0.1:9090"}, repository.NewMemStorage(), nil, zap.NewNop(), nil)
 
 	assert.Equal(t, "127.0.0.1:9090", srv.Addr)
 	assert.NotNil(t, srv.Handler)
@@ -81,7 +81,7 @@ func startServer(t *testing.T, store handler.Storage) string {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	srv := newServer(config.DefaultServer(), store, nil, zap.NewNop())
+	srv := newServer(config.DefaultServer(), store, nil, zap.NewNop(), nil)
 	go srv.Serve(l)
 
 	t.Cleanup(func() {
@@ -262,4 +262,106 @@ func TestInflightWaitsForRunningHandlers(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("wait не дождался завершения обработчика")
 	}
+}
+
+func TestRunKeepsMetricsWhenAuditFileFails(t *testing.T) {
+	const saved = `[{"id":"Alloc","type":"gauge","value":1}]`
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "metrics.json")
+	require.NoError(t, os.WriteFile(path, []byte(saved), 0o644))
+
+	cfg := config.Server{Address: "127.0.0.1:0", StoreInterval: time.Hour, FileStoragePath: path, AuditFile: dir}
+
+	require.ErrorContains(t, run(context.Background(), cfg, zap.NewNop()), "open audit file")
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, saved, string(data), "ошибка аудита не должна затирать сохранённые метрики")
+}
+
+func TestOpenAuditDeliversToFileAndURL(t *testing.T) {
+	bodies := make(chan string, 1)
+	receiver := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		bodies <- string(body)
+	}))
+	defer receiver.Close()
+
+	path := filepath.Join(t.TempDir(), "audit.log")
+	cfg := config.Server{AuditFile: path, AuditURL: receiver.URL + "/audit"}
+
+	auditor, err := openAudit(cfg, zap.NewNop())
+	require.NoError(t, err)
+
+	srv := newServer(cfg, repository.NewMemStorage(), nil, zap.NewNop(), auditor)
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/update/gauge/Alloc/12.5", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	closeAudit(auditor, zap.NewNop())
+
+	line, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(line), `"metrics":["Alloc"],"ip_address":"192.0.2.1"`)
+
+	require.Len(t, bodies, 1)
+	assert.JSONEq(t, string(line), <-bodies)
+}
+
+func TestRunRejectsAuditToMetricsFile(t *testing.T) {
+	const saved = `[{"id":"Alloc","type":"gauge","value":1}]`
+
+	dir := t.TempDir()
+	metrics := filepath.Join(dir, "metrics.json")
+	link := filepath.Join(dir, "link.json")
+	require.NoError(t, os.WriteFile(metrics, []byte(saved), 0o644))
+	require.NoError(t, os.Symlink(metrics, link))
+
+	tmpLink := filepath.Join(dir, "tmp-link.json")
+	require.NoError(t, os.Symlink(metrics+".tmp", tmpLink))
+
+	missing := filepath.Join(dir, "missing.json")
+
+	tests := []struct {
+		name  string
+		file  string
+		audit string
+	}{
+		{"тот же путь", metrics, metrics},
+		{"другая запись пути", metrics, dir + "/./metrics.json"},
+		{"ссылка", metrics, link},
+		{"файла ещё нет", missing, missing},
+		{"временный файл метрик", metrics, metrics + ".tmp"},
+		{"временный файл, метрик ещё нет", missing, missing + ".tmp"},
+		{"ссылка на временный файл", metrics, tmpLink},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+
+			cfg := config.Server{Address: "127.0.0.1:0", StoreInterval: time.Hour, FileStoragePath: tt.file, AuditFile: tt.audit}
+
+			assert.ErrorContains(t, run(ctx, cfg, zap.NewNop()), "conflicts with metrics storage file")
+		})
+	}
+
+	data, err := os.ReadFile(metrics)
+	require.NoError(t, err)
+	assert.Equal(t, saved, string(data))
+}
+
+func TestCheckAuditFileAllowsOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "metrics.json")
+	require.NoError(t, os.WriteFile(path, nil, 0o644))
+
+	postgres := config.Server{DatabaseDSN: "postgres://127.0.0.1:1/metrics", FileStoragePath: path, AuditFile: path}
+	assert.NoError(t, checkAuditFile(postgres), "в режиме PostgreSQL файл метрик не используется")
+
+	other := config.Server{FileStoragePath: filepath.Join(dir, "missing.json"), AuditFile: path}
+	assert.NoError(t, checkAuditFile(other))
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"io"
 	"time"
 )
@@ -14,6 +15,8 @@ const (
 	envFileStoragePath = "FILE_STORAGE_PATH"
 	envRestore         = "RESTORE"
 	envDatabaseDSN     = "DATABASE_DSN"
+	envAuditFile       = "AUDIT_FILE"
+	envAuditURL        = "AUDIT_URL"
 )
 
 type Server struct {
@@ -23,6 +26,8 @@ type Server struct {
 	Restore         bool
 	DatabaseDSN     string
 	Key             string
+	AuditFile       string
+	AuditURL        string
 }
 
 func DefaultServer() Server {
@@ -47,9 +52,22 @@ func LoadServer(args []string, lookup LookupEnv, errOut io.Writer) (Server, erro
 	fs.stringVar(&cfg.DatabaseDSN, "d", envDatabaseDSN,
 		"`строка` подключения к PostgreSQL для хранения метрик (пусто — файл или память)")
 	fs.stringVar(&cfg.Key, "k", envKey, keyUsage)
+	fs.stringVar(&cfg.AuditFile, "audit-file", envAuditFile,
+		"`путь` к файлу, в который дописываются события аудита (пусто — не писать)")
+	fs.stringVar(&cfg.AuditURL, "audit-url", envAuditURL,
+		"полный `URL`, на который отправляются события аудита (пусто — не отправлять)")
 
 	if err := fs.parse(args, lookup); err != nil {
 		return Server{}, err
+	}
+
+	if cfg.AuditURL != "" {
+		if err := validateHTTPURL(cfg.AuditURL); err != nil {
+			err = fmt.Errorf("некорректное значение -audit-url или %s: %w", envAuditURL, err)
+			fmt.Fprintln(fs.Output(), err)
+
+			return Server{}, err
+		}
 	}
 
 	return cfg, nil

@@ -241,3 +241,78 @@ func TestLoadServerStorageErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadServerAudit(t *testing.T) {
+	const (
+		file1 = "one.log"
+		file2 = "two.log"
+		url1  = "http://one:9090/audit"
+		url2  = "https://two/audit"
+	)
+
+	tests := []struct {
+		name     string
+		args     []string
+		env      map[string]string
+		wantFile string
+		wantURL  string
+	}{
+		{"флаги", []string{"--audit-file=" + file1, "--audit-url=" + url1}, nil, file1, url1},
+		{"флаги через пробел", []string{"--audit-file", file1, "--audit-url", url1}, nil, file1, url1},
+		{"только env", nil, map[string]string{"AUDIT_FILE": file2, "AUDIT_URL": url2}, file2, url2},
+		{
+			"env приоритетнее флагов",
+			[]string{"--audit-file=" + file1, "--audit-url=" + url1},
+			map[string]string{"AUDIT_FILE": file2, "AUDIT_URL": url2},
+			file2, url2,
+		},
+		{"только файл", []string{"--audit-file=" + file1}, nil, file1, ""},
+		{"только URL", []string{"--audit-url=" + url1}, nil, "", url1},
+		{"пустые значения", []string{"--audit-file=", "--audit-url="}, map[string]string{"AUDIT_FILE": "", "AUDIT_URL": ""}, "", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantFile, cfg.AuditFile)
+			assert.Equal(t, tt.wantURL, cfg.AuditURL)
+		})
+	}
+}
+
+func TestLoadServerAuditURLErrors(t *testing.T) {
+	for _, value := range []string{"localhost:9090", "/audit", "ftp://host/audit", "http://", "http://:9090/audit", "http://host:port/"} {
+		t.Run(value, func(t *testing.T) {
+			for source, load := range map[string]func(io.Writer) error{
+				"флаг": func(out io.Writer) error {
+					_, err := LoadServer([]string{"--audit-url=" + value}, nil, out)
+					return err
+				},
+				"env": func(out io.Writer) error {
+					_, err := LoadServer(nil, envMap(map[string]string{"AUDIT_URL": value}), out)
+					return err
+				},
+			} {
+				var out bytes.Buffer
+				err := load(&out)
+
+				require.ErrorIs(t, err, errNotHTTPURL, source)
+				assert.Equal(t, err.Error()+"\n", out.String(), source)
+			}
+		})
+	}
+}
+
+func TestLoadServerAuditURLErrorHidesValue(t *testing.T) {
+	const value = "htp://host/audit?id=hidden-part"
+
+	var out bytes.Buffer
+	_, err := LoadServer([]string{"--audit-url=" + value}, nil, &out)
+	require.Error(t, err)
+	_, err = LoadServer(nil, envMap(map[string]string{"AUDIT_URL": value}), &out)
+	require.Error(t, err)
+
+	assert.NotContains(t, out.String(), "hidden-part", "в URL может быть токен")
+}

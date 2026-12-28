@@ -8,8 +8,8 @@ import (
 	"go.uber.org/zap"
 )
 
-func NewRouter(s Storage, db Pinger, log *zap.Logger, key string) http.Handler {
-	h := New(s, db, log)
+func NewRouter(s Storage, db Pinger, log *zap.Logger, key string, auditor Auditor) http.Handler {
+	h := New(s, db, log, auditor)
 
 	signResponse, verifyRequest := passThrough, passThrough
 	if key != "" {
