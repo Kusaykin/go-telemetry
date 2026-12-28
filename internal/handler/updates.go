@@ -9,6 +9,11 @@ import (
 	"go.uber.org/zap"
 )
 
+// Updates обрабатывает POST /updates/: сохраняет пакет метрик из JSON-массива целиком.
+// Если хотя бы одна метрика некорректна, не сохраняется ни одна.
+//
+// Ответы: 200 и пустой объект {}; 400 — некорректный JSON или метрика либо переполнение
+// счётчика; 413 — тело больше 1 МБ; 500 — ошибка хранилища.
 func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 	metrics, err := decodeMetrics(w, r)
 	if err != nil {

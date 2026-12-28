@@ -1,3 +1,4 @@
+// Package retry повторяет операции после временных ошибок.
 package retry
 
 import (
@@ -6,10 +7,12 @@ import (
 	"time"
 )
 
+// Delays возвращает паузы между попытками: 1, 3 и 5 секунд.
 func Delays() []time.Duration {
 	return []time.Duration{time.Second, 3 * time.Second, 5 * time.Second}
 }
 
+// Total возвращает сумму пауз.
 func Total(delays []time.Duration) time.Duration {
 	var total time.Duration
 	for _, d := range delays {
@@ -19,6 +22,9 @@ func Total(delays []time.Duration) time.Duration {
 	return total
 }
 
+// Do вызывает fn и, если ошибка подходит под retriable, повторяет вызов после каждой
+// паузы из delays. Возвращает результат последней попытки. Если ctx отменён во время
+// паузы, возвращает ошибку fn вместе с ошибкой ctx.
 func Do(ctx context.Context, delays []time.Duration, retriable func(error) bool, fn func() error) error {
 	err := fn()
 

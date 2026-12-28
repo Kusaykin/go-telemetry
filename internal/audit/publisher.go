@@ -1,3 +1,5 @@
+// Package audit рассылает события аудита о полученных метриках. Построен на паттерне
+// «Наблюдатель»: Publisher раздаёт события всем подписанным Observer.
 package audit
 
 import (
@@ -18,11 +20,18 @@ const (
 	reportInterval = 10 * time.Second
 )
 
+// Observer — приёмник событий аудита.
 type Observer interface {
+	// Notify доставляет событие. Для одного приёмника вызовы идут по очереди.
 	Notify(ctx context.Context, e Event) error
+	// Close освобождает ресурсы. После него Notify не вызывается.
 	Close() error
 }
 
+// Publisher раздаёт события приёмникам. У каждого приёмника своя очередь и своя
+// горутина, поэтому медленный приёмник не задерживает остальных.
+//
+// Порядок вызовов: сначала все Subscribe, затем Publish, в конце один Close.
 type Publisher struct {
 	log         *zap.Logger
 	maxEvents   int
@@ -46,6 +55,8 @@ type subscription struct {
 	done     chan struct{}
 }
 
+// NewPublisher создаёт издателя без приёмников. Ошибки доставки и число потерянных
+// событий пишутся в log.
 func NewPublisher(log *zap.Logger) *Publisher {
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -59,6 +70,8 @@ func NewPublisher(log *zap.Logger) *Publisher {
 	}
 }
 
+// Subscribe подключает приёмник o. Имя name используется в логах и ошибках.
+// Приёмник закрывает Close издателя.
 func (p *Publisher) Subscribe(name string, o Observer) {
 	s := &subscription{
 		name:     name,
@@ -74,6 +87,8 @@ func (p *Publisher) Subscribe(name string, o Observer) {
 	go p.report(s)
 }
 
+// Publish ставит событие в очередь каждого приёмника и не ждёт доставки. Если
+// очередь заполнена, событие для этого приёмника теряется с записью в лог.
 func (p *Publisher) Publish(e Event) {
 	size := e.size()
 
@@ -85,6 +100,9 @@ func (p *Publisher) Publish(e Event) {
 	}
 }
 
+// Close дожидается доставки событий из очередей и закрывает приёмники. После отмены
+// ctx недоставленные события отбрасываются, а их число возвращается в ошибке.
+// Приёмник, который не реагирует на отмену, остаётся незакрытым.
 func (p *Publisher) Close(ctx context.Context) error {
 	for _, s := range p.subs {
 		close(s.queue)

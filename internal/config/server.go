@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// Значения по умолчанию для настроек сервера.
 const (
 	DefaultStoreInterval   = 300 * time.Second
 	DefaultFileStoragePath = "metrics-db.json"
@@ -20,18 +21,29 @@ const (
 	envPprofAddress    = "PPROF_ADDRESS"
 )
 
+// Server — настройки сервера.
 type Server struct {
-	Address         string
-	StoreInterval   time.Duration
+	// Address — адрес, на котором сервер принимает запросы.
+	Address string
+	// StoreInterval — как часто сохранять метрики в файл; 0 — после каждого обновления.
+	StoreInterval time.Duration
+	// FileStoragePath — путь к файлу с метриками; пусто — не сохранять.
 	FileStoragePath string
-	Restore         bool
-	DatabaseDSN     string
-	Key             string
-	AuditFile       string
-	AuditURL        string
-	PprofAddress    string
+	// Restore — загружать ли метрики из файла при старте.
+	Restore bool
+	// DatabaseDSN — строка подключения к PostgreSQL; пусто — хранить в файле или памяти.
+	DatabaseDSN string
+	// Key — ключ подписи; пусто — без подписи.
+	Key string
+	// AuditFile — путь к файлу аудита; пусто — не писать.
+	AuditFile string
+	// AuditURL — URL приёмника аудита; пусто — не отправлять.
+	AuditURL string
+	// PprofAddress — адрес отдельного сервера с профилями pprof; пусто — выключен.
+	PprofAddress string
 }
 
+// DefaultServer возвращает настройки сервера по умолчанию.
 func DefaultServer() Server {
 	return Server{
 		Address:         DefaultAddress,
@@ -41,6 +53,8 @@ func DefaultServer() Server {
 	}
 }
 
+// LoadServer читает настройки сервера из аргументов args и переменных окружения. Если
+// lookup равен nil, переменные не читаются. Ошибки и справка выводятся в errOut.
 func LoadServer(args []string, lookup LookupEnv, errOut io.Writer) (Server, error) {
 	cfg := DefaultServer()
 

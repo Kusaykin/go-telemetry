@@ -1,3 +1,4 @@
+// Package middleware содержит HTTP-middleware сервера: логирование, сжатие и подпись.
 package middleware
 
 import (
@@ -30,6 +31,7 @@ func (w *responseWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Logging пишет в log адрес, метод, длительность, статус и размер ответа каждого запроса.
 func Logging(log *zap.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

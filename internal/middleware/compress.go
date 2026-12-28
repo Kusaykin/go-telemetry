@@ -73,6 +73,9 @@ func (w *gzipResponseWriter) Close() error {
 	return err
 }
 
+// Gzip распаковывает тело запроса с Content-Encoding: gzip и сжимает ответы
+// application/json и text/html, если клиент передал Accept-Encoding: gzip. На тело,
+// которое не начинается с заголовка gzip, отвечает 400.
 func Gzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hasToken(r.Header.Get("Content-Encoding"), encodingGzip) &&

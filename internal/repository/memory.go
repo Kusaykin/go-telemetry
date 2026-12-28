@@ -1,3 +1,4 @@
+// Package repository хранит метрики в памяти, файле или PostgreSQL.
 package repository
 
 import (
@@ -11,12 +12,14 @@ import (
 	models "github.com/Kusaykin/go-telemetry/internal/model"
 )
 
+// MemStorage хранит метрики в памяти. Методы безопасны для параллельного вызова.
 type MemStorage struct {
 	mu       sync.Mutex
 	gauges   map[string]float64
 	counters map[string]int64
 }
 
+// NewMemStorage создаёт пустое хранилище.
 func NewMemStorage() *MemStorage {
 	return &MemStorage{
 		gauges:   make(map[string]float64),
@@ -24,6 +27,7 @@ func NewMemStorage() *MemStorage {
 	}
 }
 
+// UpdateGauge заменяет значение gauge. Ошибку не возвращает.
 func (m *MemStorage) UpdateGauge(_ context.Context, name string, value float64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -33,6 +37,8 @@ func (m *MemStorage) UpdateGauge(_ context.Context, name string, value float64) 
 	return nil
 }
 
+// UpdateCounter прибавляет delta к counter и возвращает новое значение. При
+// переполнении возвращает models.ErrCounterOverflow и ничего не меняет.
 func (m *MemStorage) UpdateCounter(_ context.Context, name string, delta int64) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -47,6 +53,7 @@ func (m *MemStorage) UpdateCounter(_ context.Context, name string, delta int64) 
 	return value, nil
 }
 
+// UpdateBatch сохраняет пакет метрик целиком или, при ошибке, не сохраняет ничего.
 func (m *MemStorage) UpdateBatch(_ context.Context, metrics []models.Metrics) error {
 	gauges, deltas, err := models.Collapse(metrics)
 	if err != nil {
@@ -71,6 +78,7 @@ func (m *MemStorage) UpdateBatch(_ context.Context, metrics []models.Metrics) er
 	return nil
 }
 
+// Gauge возвращает значение gauge и false, если такой метрики нет.
 func (m *MemStorage) Gauge(_ context.Context, name string) (float64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -80,6 +88,7 @@ func (m *MemStorage) Gauge(_ context.Context, name string) (float64, bool, error
 	return value, ok, nil
 }
 
+// Counter возвращает значение counter и false, если такой метрики нет.
 func (m *MemStorage) Counter(_ context.Context, name string) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -89,6 +98,7 @@ func (m *MemStorage) Counter(_ context.Context, name string) (int64, bool, error
 	return delta, ok, nil
 }
 
+// Gauges возвращает копию всех gauge по именам.
 func (m *MemStorage) Gauges(context.Context) (map[string]float64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -96,6 +106,7 @@ func (m *MemStorage) Gauges(context.Context) (map[string]float64, error) {
 	return maps.Clone(m.gauges), nil
 }
 
+// Counters возвращает копию всех counter по именам.
 func (m *MemStorage) Counters(context.Context) (map[string]int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -103,10 +114,12 @@ func (m *MemStorage) Counters(context.Context) (map[string]int64, error) {
 	return maps.Clone(m.counters), nil
 }
 
+// PingContext всегда возвращает nil: память доступна всегда.
 func (m *MemStorage) PingContext(context.Context) error {
 	return nil
 }
 
+// Snapshot возвращает все метрики, отсортированные по типу и имени.
 func (m *MemStorage) Snapshot() []models.Metrics {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -9,7 +9,9 @@ import (
 	models "github.com/Kusaykin/go-telemetry/internal/model"
 )
 
+// Auditor принимает события аудита об успешно сохранённых метриках.
 type Auditor interface {
+	// Publish принимает событие. Не должен задерживать обработку запроса.
 	Publish(e audit.Event)
 }
 

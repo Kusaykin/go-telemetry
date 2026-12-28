@@ -8,6 +8,9 @@ import (
 	models "github.com/Kusaykin/go-telemetry/internal/model"
 )
 
+// Value обрабатывает GET /value/{type}/{name} и отдаёт значение метрики текстом.
+//
+// Ответы: 200; 404 — метрики нет или тип неизвестен; 500 — ошибка хранилища.
 func (h *Handler) Value(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 
@@ -49,6 +52,11 @@ func (h *Handler) Value(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ValueJSON обрабатывает POST /value/: по id и type из JSON возвращает метрику со
+// значением.
+//
+// Ответы: 200; 400 — некорректный JSON; 404 — метрики нет или тип неизвестен; 413 —
+// тело больше 4 КБ; 500 — ошибка хранилища.
 func (h *Handler) ValueJSON(w http.ResponseWriter, r *http.Request) {
 	req, err := decodeMetric(w, r)
 	if err != nil {

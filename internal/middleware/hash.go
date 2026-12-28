@@ -42,6 +42,8 @@ func (w *hashResponseWriter) flush(key []byte) error {
 	return err
 }
 
+// SignResponse подписывает тело ответа ключом key и передаёт подпись в заголовке
+// HashSHA256. Ответ отправляется клиенту только после завершения обработчика.
 func SignResponse(key []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +55,8 @@ func SignResponse(key []byte) func(http.Handler) http.Handler {
 	}
 }
 
+// VerifyRequest проверяет подпись тела запроса из заголовка HashSHA256 и отвечает 400,
+// если её нет или она неверна. Тело больше limit байт отклоняется с 413 до проверки.
 func VerifyRequest(key []byte, limit int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -31,6 +31,10 @@ var indexTemplate = template.Must(template.New("index").Parse(`<!DOCTYPE html>
 </html>
 `))
 
+// Index обрабатывает GET / и отдаёт HTML-страницу со всеми метриками,
+// отсортированными по имени.
+//
+// Ответы: 200; 500 — ошибка хранилища.
 func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
 	gauges, err := h.store.Gauges(r.Context())
 	if err != nil {

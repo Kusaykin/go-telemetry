@@ -18,11 +18,13 @@ const (
 	maxResponseSize = 64 << 10
 )
 
+// HTTPObserver отправляет каждое событие отдельным POST-запросом с JSON в теле.
 type HTTPObserver struct {
 	url    string
 	client *http.Client
 }
 
+// NewHTTPObserver создаёт приёмник, который отправляет события на url.
 func NewHTTPObserver(url string) *HTTPObserver {
 	return &HTTPObserver{
 		url: url,
@@ -36,6 +38,8 @@ func NewHTTPObserver(url string) *HTTPObserver {
 	}
 }
 
+// Notify отправляет событие и ждёт ответа не больше 5 секунд. Любой статус, кроме
+// 2xx, считается ошибкой; редиректы не выполняются.
 func (o *HTTPObserver) Notify(ctx context.Context, e Event) error {
 	body, err := json.Marshal(e)
 	if err != nil {
@@ -64,6 +68,7 @@ func (o *HTTPObserver) Notify(ctx context.Context, e Event) error {
 	return nil
 }
 
+// Close закрывает простаивающие соединения.
 func (o *HTTPObserver) Close() error {
 	o.client.CloseIdleConnections()
 

@@ -23,12 +23,15 @@ const (
 	contentTypeJSON = "application/json"
 )
 
+// Client отправляет метрики на сервер по HTTP.
 type Client struct {
 	rest   *resty.Client
 	delays []time.Duration
 	key    []byte
 }
 
+// NewClient создаёт клиента для сервера addr в формате host:port. Если key не
+// пустой, запросы подписываются HMAC-SHA256.
 func NewClient(addr, key string) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
@@ -44,6 +47,9 @@ func NewClient(addr, key string) *Client {
 	}
 }
 
+// SendBatch отправляет метрики одним запросом POST /updates/ в JSON, сжатом gzip.
+// Если не удалось соединиться с сервером, повторяет запрос с паузами retry.Delays.
+// Пустой список не отправляется.
 func (c *Client) SendBatch(ctx context.Context, metrics []models.Metrics) error {
 	if len(metrics) == 0 {
 		return nil

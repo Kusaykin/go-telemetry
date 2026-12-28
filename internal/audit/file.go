@@ -7,11 +7,13 @@ import (
 	"os"
 )
 
+// FileObserver дописывает события в конец файла, по одному JSON на строку.
 type FileObserver struct {
 	file *os.File
 	torn bool
 }
 
+// NewFileObserver открывает файл path на дозапись, а если его нет — создаёт.
 func NewFileObserver(path string) (*FileObserver, error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
@@ -45,6 +47,8 @@ func lastLineTorn(file *os.File) (bool, error) {
 	return last[0] != '\n', nil
 }
 
+// Notify записывает событие отдельной строкой. Если прошлая запись оборвалась,
+// начинает с новой строки.
 func (o *FileObserver) Notify(_ context.Context, e Event) error {
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -68,6 +72,7 @@ func (o *FileObserver) Notify(_ context.Context, e Event) error {
 	return nil
 }
 
+// Close закрывает файл.
 func (o *FileObserver) Close() error {
 	return o.file.Close()
 }

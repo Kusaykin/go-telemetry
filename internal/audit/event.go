@@ -2,10 +2,14 @@ package audit
 
 const nameOverhead = 32
 
+// Event — событие аудита: какие метрики, когда и с какого адреса получил сервер.
 type Event struct {
-	TS        int64    `json:"ts"`
-	Metrics   []string `json:"metrics"`
-	IPAddress string   `json:"ip_address"`
+	// TS — время события, unix timestamp в секундах.
+	TS int64 `json:"ts"`
+	// Metrics — имена полученных метрик.
+	Metrics []string `json:"metrics"`
+	// IPAddress — IP-адрес, с которого пришёл запрос.
+	IPAddress string `json:"ip_address"`
 }
 
 func (e Event) size() int64 {

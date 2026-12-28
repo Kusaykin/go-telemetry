@@ -1,3 +1,4 @@
+// Команда server принимает метрики по HTTP и хранит их в памяти, файле или PostgreSQL.
 package main
 
 import (

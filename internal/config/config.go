@@ -1,3 +1,5 @@
+// Package config загружает настройки сервера и агента из флагов и переменных
+// окружения. Переменная окружения приоритетнее флага, флаг — значения по умолчанию.
 package config
 
 import (
@@ -14,6 +16,7 @@ import (
 )
 
 const (
+	// DefaultAddress — адрес сервера по умолчанию.
 	DefaultAddress    = "localhost:8080"
 	addressUsage      = "адрес эндпоинта HTTP-сервера"
 	envAddress        = "ADDRESS"
@@ -24,6 +27,7 @@ const (
 	keyUsage          = "`ключ` для подписи данных HMAC-SHA256 (пусто — без подписи)"
 )
 
+// LookupEnv ищет переменную окружения по имени. Обычно это os.LookupEnv.
 type LookupEnv func(key string) (string, bool)
 
 type flagSet struct {
@@ -137,6 +141,8 @@ func (fs *flagSet) applyEnv(lookup LookupEnv) error {
 	return nil
 }
 
+// ExitCode возвращает код завершения программы для ошибки загрузки настроек: 0, если
+// ошибки нет или запрошена справка, иначе 2.
 func ExitCode(err error) int {
 	if err == nil || errors.Is(err, flag.ErrHelp) {
 		return 0
