@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,6 +80,78 @@ func TestPublisherWithoutObservers(t *testing.T) {
 	p.Publish(event(1))
 
 	assert.NoError(t, p.Close(context.Background()))
+}
+
+func TestPublisherPublishAfterClose(t *testing.T) {
+	core, logs := observer.New(zapcore.WarnLevel)
+	o := &fakeObserver{}
+	p := NewPublisher(zap.New(core))
+	p.Subscribe("test", o)
+	p.Publish(event(1))
+	require.NoError(t, p.Close(context.Background()))
+
+	require.NotPanics(t, func() { p.Publish(event(2)) })
+
+	assert.Equal(t, []Event{event(1)}, o.received())
+	assert.Equal(t, 1, logs.FilterMessage("audit: publisher is closed, event dropped").Len())
+}
+
+func TestPublisherPublishDuringClose(t *testing.T) {
+	const (
+		goroutines = 8
+		events     = 50
+	)
+
+	core, logs := observer.New(zapcore.WarnLevel)
+	o := &fakeObserver{}
+	p := NewPublisher(zap.New(core))
+	p.Subscribe("test", o)
+
+	var wg sync.WaitGroup
+	started := make(chan struct{}, goroutines)
+	for range goroutines {
+		wg.Go(func() {
+			started <- struct{}{}
+			assert.NotPanics(t, func() {
+				for range events {
+					p.Publish(event(1))
+				}
+			})
+		})
+	}
+	<-started
+	require.NoError(t, p.Close(context.Background()))
+	wg.Wait()
+
+	dropped := logs.FilterMessage("audit: publisher is closed, event dropped").Len()
+	assert.Equal(t, goroutines*events, len(o.received())+dropped, "событие либо доставлено, либо отмечено в логе")
+}
+
+func TestPublisherRepeatedClose(t *testing.T) {
+	errClose := errors.New("close failed")
+	o := &closeCounter{err: errClose}
+	p := NewPublisher(zap.NewNop())
+	p.Subscribe("test", o)
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() { assert.ErrorIs(t, p.Close(context.Background()), errClose) })
+	}
+	wg.Wait()
+
+	assert.EqualValues(t, 1, o.closed.Load(), "приёмник закрывается один раз")
+}
+
+type closeCounter struct {
+	fakeObserver
+	err    error
+	closed atomic.Int64
+}
+
+func (c *closeCounter) Close() error {
+	c.closed.Add(1)
+
+	return c.err
 }
 
 func TestPublisherLogsFailedDelivery(t *testing.T) {

@@ -31,7 +31,8 @@ type Observer interface {
 // Publisher раздаёт события приёмникам. У каждого приёмника своя очередь и своя
 // горутина, поэтому медленный приёмник не задерживает остальных.
 //
-// Порядок вызовов: сначала все Subscribe, затем Publish, в конце один Close.
+// Все Subscribe вызываются до первого Publish. Publish и Close можно вызывать из
+// нескольких горутин и в любом порядке.
 type Publisher struct {
 	log         *zap.Logger
 	maxEvents   int
@@ -39,6 +40,11 @@ type Publisher struct {
 	reportEvery time.Duration
 	subs        []*subscription
 	reporters   sync.WaitGroup
+
+	mu        sync.RWMutex // не даёт Publish писать в закрытую очередь
+	closed    bool
+	closeOnce sync.Once
+	closeErr  error
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -88,11 +94,19 @@ func (p *Publisher) Subscribe(name string, o Observer) {
 }
 
 // Publish ставит событие в очередь каждого приёмника и не ждёт доставки. Если
-// очередь заполнена, событие для этого приёмника теряется с записью в лог.
+// очередь заполнена или издатель закрыт, событие теряется с записью в лог.
 func (p *Publisher) Publish(e Event) {
 	size := e.size()
 
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+
 	for _, s := range p.subs {
+		if p.closed {
+			p.log.Warn("audit: publisher is closed, event dropped", zap.String("observer", s.name))
+			continue
+		}
+
 		if !s.enqueue(e, size, p.maxBytes) {
 			s.dropped.Add(1)
 			p.log.Warn("audit: queue is full, event dropped", zap.String("observer", s.name))
@@ -102,11 +116,16 @@ func (p *Publisher) Publish(e Event) {
 
 // Close дожидается доставки событий из очередей и закрывает приёмники. После отмены
 // ctx недоставленные события отбрасываются, а их число возвращается в ошибке.
-// Приёмник, который не реагирует на отмену, остаётся незакрытым.
+// Приёмник, который не реагирует на отмену, остаётся незакрытым. Повторный вызов
+// дожидается первого и возвращает его результат.
 func (p *Publisher) Close(ctx context.Context) error {
-	for _, s := range p.subs {
-		close(s.queue)
-	}
+	p.closeOnce.Do(func() { p.closeErr = p.close(ctx) })
+
+	return p.closeErr
+}
+
+func (p *Publisher) close(ctx context.Context) error {
+	p.closeQueues()
 
 	p.wait(ctx)
 	p.cancel()
@@ -128,6 +147,16 @@ func (p *Publisher) Close(ctx context.Context) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func (p *Publisher) closeQueues() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.closed = true
+	for _, s := range p.subs {
+		close(s.queue)
+	}
 }
 
 func (p *Publisher) wait(ctx context.Context) {
