@@ -244,6 +244,69 @@ func TestPublisherCloseDoesNotWaitForBlockedObserver(t *testing.T) {
 	close(release)
 }
 
+func TestPublisherCloseWithoutDeadline(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+
+	tests := []struct {
+		name    string
+		notify  func(ctx context.Context, e Event) error
+		wantErr string
+	}{
+		{
+			"приёмник не реагирует на отмену",
+			func(context.Context, Event) error { <-release; return nil },
+			"audit test: observer is stuck, 2 events not delivered",
+		},
+		{
+			"приёмник ждёт отмены",
+			func(ctx context.Context, _ Event) error { <-ctx.Done(); return ctx.Err() },
+			"audit test: 2 events not delivered",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewPublisher(zap.NewNop())
+			p.closeTimeout = 50 * time.Millisecond
+			p.Subscribe("test", &fakeObserver{notify: tt.notify})
+			p.Publish(event(1))
+			p.Publish(event(2))
+
+			closed := make(chan error, 1)
+			go func() { closed <- p.Close(context.Background()) }()
+
+			select {
+			case err := <-closed:
+				assert.EqualError(t, err, tt.wantErr)
+			case <-time.After(5 * time.Second):
+				t.Fatal("Close без дедлайна не вернулся")
+			}
+		})
+	}
+}
+
+func TestPublisherCloseKeepsLongerDeadline(t *testing.T) {
+	o := &fakeObserver{notify: func(ctx context.Context, _ Event) error {
+		select {
+		case <-time.After(200 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	p := NewPublisher(zap.NewNop())
+	p.closeTimeout = 10 * time.Millisecond
+	p.Subscribe("test", o)
+	p.Publish(event(1))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	require.NoError(t, p.Close(ctx))
+	assert.Len(t, o.received(), 1)
+}
+
 func TestPublisherLimitsQueueBytes(t *testing.T) {
 	core, logs := observer.New(zapcore.WarnLevel)
 	started, release := make(chan struct{}, 4), make(chan struct{})

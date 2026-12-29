@@ -16,6 +16,7 @@ import (
 const (
 	maxQueueEvents = 1024
 	maxQueueBytes  = 16 << 20
+	closeTimeout   = 5 * time.Second
 	cancelGrace    = time.Second
 	reportInterval = 10 * time.Second
 )
@@ -34,12 +35,13 @@ type Observer interface {
 // Все Subscribe вызываются до первого Publish. Publish и Close можно вызывать из
 // нескольких горутин и в любом порядке.
 type Publisher struct {
-	log         *zap.Logger
-	maxEvents   int
-	maxBytes    int64
-	reportEvery time.Duration
-	subs        []*subscription
-	reporters   sync.WaitGroup
+	log          *zap.Logger
+	maxEvents    int
+	maxBytes     int64
+	reportEvery  time.Duration
+	closeTimeout time.Duration
+	subs         []*subscription
+	reporters    sync.WaitGroup
 
 	mu        sync.RWMutex // не даёт Publish писать в закрытую очередь
 	closed    bool
@@ -67,12 +69,13 @@ func NewPublisher(log *zap.Logger) *Publisher {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &Publisher{
-		log:         log,
-		maxEvents:   maxQueueEvents,
-		maxBytes:    maxQueueBytes,
-		reportEvery: reportInterval,
-		ctx:         ctx,
-		cancel:      cancel,
+		log:          log,
+		maxEvents:    maxQueueEvents,
+		maxBytes:     maxQueueBytes,
+		reportEvery:  reportInterval,
+		closeTimeout: closeTimeout,
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 }
 
@@ -115,7 +118,9 @@ func (p *Publisher) Publish(e Event) {
 }
 
 // Close дожидается доставки событий из очередей и закрывает приёмники. После отмены
-// ctx недоставленные события отбрасываются, а их число возвращается в ошибке.
+// ctx недоставленные события отбрасываются, а их число возвращается в ошибке. Если у
+// ctx нет дедлайна, доставка ограничена 5 секундами.
+//
 // Приёмник, который не реагирует на отмену, остаётся незакрытым. Повторный вызов
 // дожидается первого и возвращает его результат.
 func (p *Publisher) Close(ctx context.Context) error {
@@ -126,6 +131,12 @@ func (p *Publisher) Close(ctx context.Context) error {
 
 func (p *Publisher) close(ctx context.Context) error {
 	p.closeQueues()
+
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, p.closeTimeout)
+		defer cancel()
+	}
 
 	p.wait(ctx)
 	p.cancel()
