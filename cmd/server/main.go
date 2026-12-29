@@ -189,7 +189,7 @@ func openAudit(cfg config.Server, log *zap.Logger) (*audit.Publisher, error) {
 			return nil, err
 		}
 
-		if err := checkAuditFile(cfg); err != nil {
+		if err := checkAuditFile(cfg, file); err != nil {
 			return nil, errors.Join(err, file.Close())
 		}
 
@@ -204,13 +204,14 @@ func openAudit(cfg config.Server, log *zap.Logger) (*audit.Publisher, error) {
 }
 
 // checkAuditFile проверяет, что аудит не пишется в файл метрик или в его
-// временный файл: хранилище перезаписывает оба при каждом сохранении.
-func checkAuditFile(cfg config.Server) error {
+// временный файл: хранилище перезаписывает оба при каждом сохранении. Сравнивается
+// уже открытый файл аудита: путь к нему после открытия могли подменить.
+func checkAuditFile(cfg config.Server, observer *audit.FileObserver) error {
 	if selectStorage(cfg) != storageFile {
 		return nil
 	}
 
-	auditFile, err := os.Stat(cfg.AuditFile)
+	auditFile, err := observer.Stat()
 	if err != nil {
 		return fmt.Errorf("check audit file: %w", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kusaykin/go-telemetry/internal/audit"
 	"github.com/Kusaykin/go-telemetry/internal/config"
 	"github.com/Kusaykin/go-telemetry/internal/handler"
 	"github.com/Kusaykin/go-telemetry/internal/repository"
@@ -411,8 +412,53 @@ func TestCheckAuditFileAllowsOtherFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, nil, 0o644))
 
 	postgres := config.Server{DatabaseDSN: "postgres://127.0.0.1:1/metrics", FileStoragePath: path, AuditFile: path}
-	assert.NoError(t, checkAuditFile(postgres), "в режиме PostgreSQL файл метрик не используется")
+	assert.NoError(t, checkAuditFile(postgres, openAuditFile(t, path)), "в режиме PostgreSQL файл метрик не используется")
 
 	other := config.Server{FileStoragePath: filepath.Join(dir, "missing.json"), AuditFile: path}
-	assert.NoError(t, checkAuditFile(other))
+	assert.NoError(t, checkAuditFile(other, openAuditFile(t, path)))
+}
+
+func TestCheckAuditFileUsesOpenedFile(t *testing.T) {
+	tests := []struct {
+		name     string
+		opened   string
+		replaced string
+		conflict bool
+	}{
+		{"открыт файл метрик, путь ведёт на другой", "metrics.json", "other.log", true},
+		{"открыт другой файл, путь ведёт на метрики", "other.log", "metrics.json", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			metrics := filepath.Join(dir, "metrics.json")
+			link := filepath.Join(dir, "audit.log")
+			require.NoError(t, os.WriteFile(metrics, []byte("[]"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "other.log"), nil, 0o644))
+
+			require.NoError(t, os.Symlink(filepath.Join(dir, tt.opened), link))
+			observer := openAuditFile(t, link)
+
+			require.NoError(t, os.Remove(link))
+			require.NoError(t, os.Symlink(filepath.Join(dir, tt.replaced), link))
+
+			err := checkAuditFile(config.Server{FileStoragePath: metrics, AuditFile: link}, observer)
+			if tt.conflict {
+				assert.ErrorContains(t, err, "conflicts with metrics storage file")
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func openAuditFile(t *testing.T, path string) *audit.FileObserver {
+	t.Helper()
+
+	observer, err := audit.NewFileObserver(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { observer.Close() })
+
+	return observer
 }

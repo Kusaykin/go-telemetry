@@ -72,6 +72,11 @@ func (o *FileObserver) Notify(_ context.Context, e Event) error {
 	return nil
 }
 
+// Stat возвращает сведения об открытом файле, даже если путь к нему изменился.
+func (o *FileObserver) Stat() (os.FileInfo, error) {
+	return o.file.Stat()
+}
+
 // Close закрывает файл.
 func (o *FileObserver) Close() error {
 	return o.file.Close()
