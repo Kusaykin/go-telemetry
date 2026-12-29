@@ -37,6 +37,29 @@ func response(r *http.Request, status int) *http.Response {
 	}
 }
 
+func TestHTTPObserverIgnoresDefaultTransport(t *testing.T) {
+	var received atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { received.Add(1) }))
+	defer srv.Close()
+
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("запрос ушёл через http.DefaultTransport")
+	})
+
+	o := NewHTTPObserver(srv.URL)
+	defer o.Close()
+
+	require.NoError(t, o.Notify(context.Background(), event(1)))
+	assert.EqualValues(t, 1, received.Load())
+
+	transport, ok := o.client.Transport.(*http.Transport)
+	require.True(t, ok)
+	assert.NotNil(t, transport.Proxy, "прокси из переменных окружения должен работать")
+	assert.Equal(t, idleConnTimeout, transport.IdleConnTimeout)
+}
+
 func TestHTTPObserverSendsEvent(t *testing.T) {
 	calls := 0
 	o := newTestObserver(func(r *http.Request) (*http.Response, error) {

@@ -20,6 +20,7 @@ import (
 const (
 	requestTimeout  = 15 * time.Second
 	dialTimeout     = 2 * time.Second
+	idleConnTimeout = 90 * time.Second
 	contentTypeJSON = "application/json"
 )
 
@@ -33,8 +34,11 @@ type Client struct {
 // NewClient создаёт клиента для сервера addr в формате host:port. Если key не
 // пустой, запросы подписываются HMAC-SHA256.
 func NewClient(addr, key string) *Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
+	transport := &http.Transport{
+		Proxy:           http.ProxyFromEnvironment,
+		DialContext:     (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		IdleConnTimeout: idleConnTimeout,
+	}
 
 	return &Client{
 		rest: resty.New().

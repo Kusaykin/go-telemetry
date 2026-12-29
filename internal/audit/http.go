@@ -15,6 +15,7 @@ import (
 
 const (
 	requestTimeout  = 5 * time.Second
+	idleConnTimeout = 90 * time.Second
 	maxResponseSize = 64 << 10
 )
 
@@ -29,8 +30,11 @@ func NewHTTPObserver(url string) *HTTPObserver {
 	return &HTTPObserver{
 		url: url,
 		client: &http.Client{
-			Transport: http.DefaultTransport.(*http.Transport).Clone(),
-			Timeout:   requestTimeout,
+			Transport: &http.Transport{
+				Proxy:           http.ProxyFromEnvironment,
+				IdleConnTimeout: idleConnTimeout,
+			},
+			Timeout: requestTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
