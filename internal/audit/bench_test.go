@@ -38,7 +38,7 @@ func BenchmarkEnqueue(b *testing.B) {
 // BenchmarkFileObserverNotify измеряет запись одного события аудита в файл:
 // сборку JSON и дозапись строки. В событии 39 имён метрик.
 func BenchmarkFileObserverNotify(b *testing.B) {
-	o, err := NewFileObserver(filepath.Join(b.TempDir(), "audit.log"))
+	o, err := NewFileObserver(filepath.Join(b.TempDir(), "audit.log"), 0o600)
 	require.NoError(b, err)
 	defer o.Close()
 

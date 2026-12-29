@@ -184,7 +184,7 @@ func openAudit(cfg config.Server, log *zap.Logger) (*audit.Publisher, error) {
 	publisher := audit.NewPublisher(log)
 
 	if cfg.AuditFile != "" {
-		file, err := audit.NewFileObserver(cfg.AuditFile)
+		file, err := audit.NewFileObserver(cfg.AuditFile, cfg.AuditFileMode)
 		if err != nil {
 			return nil, err
 		}
@@ -192,6 +192,8 @@ func openAudit(cfg config.Server, log *zap.Logger) (*audit.Publisher, error) {
 		if err := checkAuditFile(cfg, file); err != nil {
 			return nil, errors.Join(err, file.Close())
 		}
+
+		warnAuditFileMode(cfg, file, log)
 
 		publisher.Subscribe("file", file)
 	}
@@ -228,6 +230,27 @@ func checkAuditFile(cfg config.Server, observer *audit.FileObserver) error {
 	}
 
 	return nil
+}
+
+// warnAuditFileMode предупреждает, если права существующего файла аудита шире
+// заданных. Сами права не меняются.
+func warnAuditFileMode(cfg config.Server, observer *audit.FileObserver, log *zap.Logger) {
+	info, err := observer.Stat()
+	if err != nil {
+		log.Warn("check audit file permissions", zap.Error(err))
+		return
+	}
+
+	mode := info.Mode()
+	if !mode.IsRegular() || mode.Perm()&^cfg.AuditFileMode == 0 {
+		return
+	}
+
+	log.Warn("audit file permissions are wider than configured",
+		zap.String("audit_file", cfg.AuditFile),
+		zap.String("mode", fmt.Sprintf("%04o", uint32(mode.Perm()))),
+		zap.String("configured_mode", fmt.Sprintf("%04o", uint32(cfg.AuditFileMode))),
+	)
 }
 
 func closeAudit(publisher *audit.Publisher, log *zap.Logger) {

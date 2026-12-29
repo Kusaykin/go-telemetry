@@ -33,7 +33,7 @@ func TestFileObserver(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte(tt.existing), 0o644))
 			}
 
-			o, err := NewFileObserver(path)
+			o, err := NewFileObserver(path, 0o600)
 			require.NoError(t, err)
 			require.NoError(t, o.Notify(context.Background(), Event{TS: 1, Metrics: []string{"Alloc", "Frees"}, IPAddress: "192.168.0.42"}))
 			require.NoError(t, o.Notify(context.Background(), Event{TS: 2, Metrics: []string{"PollCount"}, IPAddress: "::1"}))
@@ -54,7 +54,7 @@ func TestFileObserverErrors(t *testing.T) {
 		"каталога нет":         filepath.Join(dir, "missing", "audit.log"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewFileObserver(path)
+			_, err := NewFileObserver(path, 0o600)
 
 			assert.ErrorContains(t, err, "open audit file")
 		})
@@ -62,7 +62,7 @@ func TestFileObserverErrors(t *testing.T) {
 }
 
 func TestFileObserverWriteError(t *testing.T) {
-	o, err := NewFileObserver(filepath.Join(t.TempDir(), "audit.log"))
+	o, err := NewFileObserver(filepath.Join(t.TempDir(), "audit.log"), 0o600)
 	require.NoError(t, err)
 	require.NoError(t, o.Close())
 

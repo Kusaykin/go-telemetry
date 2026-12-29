@@ -323,7 +323,7 @@ func TestRunKeepsMetricsWhenAuditFileFails(t *testing.T) {
 	path := filepath.Join(dir, "metrics.json")
 	require.NoError(t, os.WriteFile(path, []byte(saved), 0o644))
 
-	cfg := config.Server{Address: "127.0.0.1:0", StoreInterval: time.Hour, FileStoragePath: path, AuditFile: dir}
+	cfg := config.Server{Address: "127.0.0.1:0", StoreInterval: time.Hour, FileStoragePath: path, AuditFile: dir, AuditFileMode: config.DefaultAuditFileMode}
 
 	require.ErrorContains(t, run(context.Background(), cfg, zap.NewNop()), "open audit file")
 
@@ -342,7 +342,7 @@ func TestOpenAuditDeliversToFileAndURL(t *testing.T) {
 	defer receiver.Close()
 
 	path := filepath.Join(t.TempDir(), "audit.log")
-	cfg := config.Server{AuditFile: path, AuditURL: receiver.URL + "/audit"}
+	cfg := config.Server{AuditFile: path, AuditFileMode: config.DefaultAuditFileMode, AuditURL: receiver.URL + "/audit"}
 
 	auditor, err := openAudit(cfg, zap.NewNop())
 	require.NoError(t, err)
@@ -395,7 +395,13 @@ func TestRunRejectsAuditToMetricsFile(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 
-			cfg := config.Server{Address: "127.0.0.1:0", StoreInterval: time.Hour, FileStoragePath: tt.file, AuditFile: tt.audit}
+			cfg := config.Server{
+				Address:         "127.0.0.1:0",
+				StoreInterval:   time.Hour,
+				FileStoragePath: tt.file,
+				AuditFile:       tt.audit,
+				AuditFileMode:   config.DefaultAuditFileMode,
+			}
 
 			assert.ErrorContains(t, run(ctx, cfg, zap.NewNop()), "conflicts with metrics storage file")
 		})
@@ -453,10 +459,50 @@ func TestCheckAuditFileUsesOpenedFile(t *testing.T) {
 	}
 }
 
+func TestOpenAuditWarnsAboutWideFileMode(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing os.FileMode
+		mode     os.FileMode
+		wantWarn bool
+	}{
+		{"новый файл", 0, 0o600, false},
+		{"права совпадают", 0o600, 0o600, false},
+		{"права строже заданных", 0o600, 0o640, false},
+		{"права шире заданных", 0o644, 0o600, true},
+		{"широкие права заданы явно", 0o644, 0o644, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "audit.log")
+			if tt.existing != 0 {
+				require.NoError(t, os.WriteFile(path, nil, tt.existing))
+				require.NoError(t, os.Chmod(path, tt.existing))
+			}
+
+			core, logs := observer.New(zapcore.WarnLevel)
+			auditor, err := openAudit(config.Server{AuditFile: path, AuditFileMode: tt.mode}, zap.New(core))
+			require.NoError(t, err)
+			closeAudit(auditor, zap.NewNop())
+
+			if !tt.wantWarn {
+				assert.Empty(t, logs.All())
+				return
+			}
+
+			require.Equal(t, 1, logs.Len())
+			fields := logs.All()[0].ContextMap()
+			assert.Equal(t, "0644", fields["mode"])
+			assert.Equal(t, "0600", fields["configured_mode"])
+		})
+	}
+}
+
 func openAuditFile(t *testing.T, path string) *audit.FileObserver {
 	t.Helper()
 
-	observer, err := audit.NewFileObserver(path)
+	observer, err := audit.NewFileObserver(path, config.DefaultAuditFileMode)
 	require.NoError(t, err)
 	t.Cleanup(func() { observer.Close() })
 

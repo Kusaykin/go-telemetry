@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"flag"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ func TestDefaultServer(t *testing.T) {
 		StoreInterval:   300 * time.Second,
 		FileStoragePath: "metrics-db.json",
 		Restore:         false,
+		AuditFileMode:   0o600,
 	}, DefaultServer())
 }
 
@@ -110,7 +112,7 @@ func TestLoadServerHelpListsEnv(t *testing.T) {
 	assert.Contains(t, out.String(), "ADDRESS")
 	assert.NotContains(t, out.String(), "REPORT_INTERVAL")
 
-	for _, want := range []string{"-i секунды", "-f путь", "-r\t", "-d строка", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN"} {
+	for _, want := range []string{"-i секунды", "-f путь", "-r\t", "-d строка", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "-audit-file-mode права", "(default 0600)", "AUDIT_FILE_MODE"} {
 		assert.Contains(t, out.String(), want)
 	}
 }
@@ -166,6 +168,7 @@ func TestLoadServerStorageFlags(t *testing.T) {
 			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
 
 			require.NoError(t, err)
+			tt.want.AuditFileMode = DefaultAuditFileMode
 			assert.Equal(t, tt.want, cfg)
 		})
 	}
@@ -278,6 +281,56 @@ func TestLoadServerAudit(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantFile, cfg.AuditFile)
 			assert.Equal(t, tt.wantURL, cfg.AuditURL)
+		})
+	}
+}
+
+func TestLoadServerAuditFileMode(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want os.FileMode
+	}{
+		{"по умолчанию", nil, nil, 0o600},
+		{"флаг", []string{"--audit-file-mode=0640"}, nil, 0o640},
+		{"без ведущего нуля", []string{"--audit-file-mode", "644"}, nil, 0o644},
+		{"только env", nil, map[string]string{"AUDIT_FILE_MODE": "0660"}, 0o660},
+		{"env приоритетнее флага", []string{"--audit-file-mode=0640"}, map[string]string{"AUDIT_FILE_MODE": "0600"}, 0o600},
+		{"пустой env игнорируется", []string{"--audit-file-mode=0640"}, map[string]string{"AUDIT_FILE_MODE": ""}, 0o640},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.AuditFileMode)
+		})
+	}
+}
+
+func TestLoadServerAuditFileModeErrors(t *testing.T) {
+	for name, value := range map[string]string{
+		"не число":                 "rw-------",
+		"не восьмеричное":          "0680",
+		"отрицательное":            "-600",
+		"слишком большое":          "77777777777777777777777",
+		"ноль":                     "0",
+		"владелец не может писать": "0440",
+		"владелец не может читать": "0200",
+		"право на исполнение":      "0700",
+		"специальные биты":         "4600",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			_, err := LoadServer([]string{"--audit-file-mode=" + value}, nil, &out)
+			require.Error(t, err)
+			assert.Contains(t, out.String(), errNotFileMode.Error())
+
+			_, err = LoadServer(nil, envMap(map[string]string{"AUDIT_FILE_MODE": value}), io.Discard)
+			assert.ErrorIs(t, err, errNotFileMode)
 		})
 	}
 }

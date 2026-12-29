@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -70,6 +71,11 @@ func (fs *flagSet) boundedIntVar(dst *int, name, env, usage string, limit int) {
 
 func (fs *flagSet) boolVar(dst *bool, name, env, usage string) {
 	fs.BoolVar(dst, name, *dst, usage)
+	fs.bindEnv(env, name)
+}
+
+func (fs *flagSet) fileModeVar(dst *os.FileMode, name, env, usage string) {
+	fs.Var((*fileModeValue)(dst), name, usage)
 	fs.bindEnv(env, name)
 }
 
@@ -167,6 +173,7 @@ var (
 	errTooLarge       = errors.New("должно быть не больше")
 	errTooManySeconds = fmt.Errorf("должно быть не больше %d", maxSeconds)
 	errNotHTTPURL     = errors.New("ожидается полный URL вида http://host/path или https://host/path")
+	errNotFileMode    = errors.New("ожидаются восьмеричные права от 0600 до 0666 без права на исполнение, например 0640")
 )
 
 func (v *secondsValue) Set(s string) error {
@@ -271,6 +278,25 @@ func (v *boundedIntValue) Set(s string) error {
 
 func (v *boundedIntValue) errTooLarge() error {
 	return fmt.Errorf("%w %d", errTooLarge, v.limit)
+}
+
+// fileModeValue — права создаваемого файла. Владельцу нужны чтение и запись, иначе
+// сервер не откроет свой же файл после перезапуска.
+type fileModeValue os.FileMode
+
+func (v *fileModeValue) String() string {
+	return fmt.Sprintf("%04o", uint32(*v))
+}
+
+func (v *fileModeValue) Set(s string) error {
+	mode, err := strconv.ParseUint(s, 8, 32)
+	if err != nil || mode&0o600 != 0o600 || mode&^0o666 != 0 {
+		return errNotFileMode
+	}
+
+	*v = fileModeValue(mode)
+
+	return nil
 }
 
 func validateHTTPURL(s string) error {

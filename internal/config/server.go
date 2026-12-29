@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"io"
+	"os"
 	"time"
 )
 
@@ -11,12 +12,14 @@ const (
 	DefaultStoreInterval   = 300 * time.Second
 	DefaultFileStoragePath = "metrics-db.json"
 	DefaultRestore         = false
+	DefaultAuditFileMode   = os.FileMode(0o600)
 
 	envStoreInterval   = "STORE_INTERVAL"
 	envFileStoragePath = "FILE_STORAGE_PATH"
 	envRestore         = "RESTORE"
 	envDatabaseDSN     = "DATABASE_DSN"
 	envAuditFile       = "AUDIT_FILE"
+	envAuditFileMode   = "AUDIT_FILE_MODE"
 	envAuditURL        = "AUDIT_URL"
 	envPprofAddress    = "PPROF_ADDRESS"
 )
@@ -37,6 +40,8 @@ type Server struct {
 	Key string
 	// AuditFile — путь к файлу аудита; пусто — не писать.
 	AuditFile string
+	// AuditFileMode — права, с которыми создаётся файл аудита.
+	AuditFileMode os.FileMode
 	// AuditURL — URL приёмника аудита; пусто — не отправлять.
 	AuditURL string
 	// PprofAddress — адрес отдельного сервера с профилями pprof; пусто — выключен.
@@ -50,6 +55,7 @@ func DefaultServer() Server {
 		StoreInterval:   DefaultStoreInterval,
 		FileStoragePath: DefaultFileStoragePath,
 		Restore:         DefaultRestore,
+		AuditFileMode:   DefaultAuditFileMode,
 	}
 }
 
@@ -70,6 +76,8 @@ func LoadServer(args []string, lookup LookupEnv, errOut io.Writer) (Server, erro
 	fs.stringVar(&cfg.Key, "k", envKey, keyUsage)
 	fs.stringVar(&cfg.AuditFile, "audit-file", envAuditFile,
 		"`путь` к файлу, в который дописываются события аудита (пусто — не писать)")
+	fs.fileModeVar(&cfg.AuditFileMode, "audit-file-mode", envAuditFileMode,
+		"восьмеричные `права`, с которыми создаётся файл аудита")
 	fs.stringVar(&cfg.AuditURL, "audit-url", envAuditURL,
 		"полный `URL`, на который отправляются события аудита (пусто — не отправлять)")
 	fs.stringVar(&cfg.PprofAddress, "pprof-address", envPprofAddress,

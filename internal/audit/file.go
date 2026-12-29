@@ -13,9 +13,10 @@ type FileObserver struct {
 	torn bool
 }
 
-// NewFileObserver открывает файл path на дозапись, а если его нет — создаёт.
-func NewFileObserver(path string) (*FileObserver, error) {
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o644)
+// NewFileObserver открывает файл path на дозапись, а если его нет — создаёт с правами
+// mode. Права существующего файла не меняются.
+func NewFileObserver(path string, mode os.FileMode) (*FileObserver, error) {
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, mode)
 	if err != nil {
 		return nil, fmt.Errorf("open audit file: %w", err)
 	}
