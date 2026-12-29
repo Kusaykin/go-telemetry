@@ -23,8 +23,12 @@ jobs:
           SOURCECRAFT_RELEASE_OUTPUT: ".tools"
         run: |
           set -euo pipefail
-          release_ref=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote --exit-code "https://git.sourcecraft.dev/${SOURCECRAFT_RELEASE_REPOSITORY}.git" refs/heads/main | awk 'NR == 1 {print $1}')
-          [[ "$release_ref" =~ ^[0-9a-f]{40}$ ]]
+          for attempt in 1 2 3 4 5; do
+            release_ref=$(GIT_TERMINAL_PROMPT=0 timeout 30 git -c credential.helper= ls-remote --exit-code "https://git.sourcecraft.dev/${SOURCECRAFT_RELEASE_REPOSITORY}.git" refs/heads/main | awk 'NR == 1 {print $1}') && break
+            echo "SourceCraft: попытка $attempt не удалась" >&2
+            sleep 5
+          done
+          [[ "$release_ref" =~ ^[0-9a-f]{40}$ ]] || { echo "SourceCraft: не удалось получить версию автотестов" >&2; exit 1; }
           release_base="https://raw.sourcecraft.tech/raw/${SOURCECRAFT_RELEASE_REPOSITORY}/${release_ref}/.sourcecraft"
           release_stage=$(mktemp -d)
           trap 'rm -rf "$release_stage"' EXIT
