@@ -85,7 +85,10 @@ func TestRunServesPprofUntilShutdown(t *testing.T) {
 		t.Fatal("run не завершился после отмены контекста")
 	}
 
-	_, err := http.Get(url)
+	resp, err := http.Get(url)
+	if err == nil {
+		resp.Body.Close()
+	}
 	assert.Error(t, err, "после остановки сервера pprof должен быть закрыт")
 }
 
