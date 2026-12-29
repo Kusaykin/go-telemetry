@@ -13,6 +13,7 @@ const (
 	DefaultFileStoragePath = "metrics-db.json"
 	DefaultRestore         = false
 	DefaultAuditFileMode   = os.FileMode(0o600)
+	DefaultLogLevel        = "info"
 
 	envStoreInterval   = "STORE_INTERVAL"
 	envFileStoragePath = "FILE_STORAGE_PATH"
@@ -22,6 +23,7 @@ const (
 	envAuditFileMode   = "AUDIT_FILE_MODE"
 	envAuditURL        = "AUDIT_URL"
 	envPprofAddress    = "PPROF_ADDRESS"
+	envLogLevel        = "LOG_LEVEL"
 )
 
 // Server — настройки сервера.
@@ -46,6 +48,8 @@ type Server struct {
 	AuditURL string
 	// PprofAddress — адрес отдельного сервера с профилями pprof; пусто — выключен.
 	PprofAddress string
+	// LogLevel — уровень лога: debug, info, warn или error.
+	LogLevel string
 }
 
 // DefaultServer возвращает настройки сервера по умолчанию.
@@ -56,6 +60,7 @@ func DefaultServer() Server {
 		FileStoragePath: DefaultFileStoragePath,
 		Restore:         DefaultRestore,
 		AuditFileMode:   DefaultAuditFileMode,
+		LogLevel:        DefaultLogLevel,
 	}
 }
 
@@ -82,6 +87,8 @@ func LoadServer(args []string, lookup LookupEnv, errOut io.Writer) (Server, erro
 		"полный `URL`, на который отправляются события аудита (пусто — не отправлять)")
 	fs.stringVar(&cfg.PprofAddress, "pprof-address", envPprofAddress,
 		"`адрес` отдельного HTTP-сервера с профилями pprof (пусто — выключен)")
+	fs.logLevelVar(&cfg.LogLevel, "log-level", envLogLevel,
+		"`уровень` лога: debug, info, warn или error")
 
 	if err := fs.parse(args, lookup); err != nil {
 		return Server{}, err

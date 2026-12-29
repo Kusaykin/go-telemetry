@@ -18,7 +18,7 @@ func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 	metrics, err := decodeMetrics(w, r)
 	if err != nil {
 		status := decodeStatus(err)
-		h.log.Warn("updates: batch rejected", zap.Int("status", status), zap.String("error", logger.Truncate(err.Error(), maxLogField)))
+		h.log.Debug("updates: batch rejected", zap.Int("status", status), zap.String("error", logger.Truncate(err.Error(), maxLogField)))
 		w.WriteHeader(status)
 		return
 	}
@@ -26,7 +26,7 @@ func (h *Handler) Updates(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.UpdateBatch(r.Context(), metrics); err != nil {
 		var invalid *models.InvalidMetricError
 		if errors.As(err, &invalid) {
-			h.log.Warn("updates: batch rejected",
+			h.log.Debug("updates: batch rejected",
 				zap.Int("status", http.StatusBadRequest),
 				zap.String("error", logger.Truncate(err.Error(), maxLogField)),
 				zap.Int("index", invalid.Index),

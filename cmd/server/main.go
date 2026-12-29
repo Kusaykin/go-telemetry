@@ -34,7 +34,7 @@ func main() {
 		os.Exit(config.ExitCode(err))
 	}
 
-	log, err := logger.NewJSON("info")
+	log, err := logger.NewJSON(cfg.LogLevel)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

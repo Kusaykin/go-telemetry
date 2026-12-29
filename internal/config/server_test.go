@@ -19,6 +19,7 @@ func TestDefaultServer(t *testing.T) {
 		FileStoragePath: "metrics-db.json",
 		Restore:         false,
 		AuditFileMode:   0o600,
+		LogLevel:        "info",
 	}, DefaultServer())
 }
 
@@ -112,7 +113,7 @@ func TestLoadServerHelpListsEnv(t *testing.T) {
 	assert.Contains(t, out.String(), "ADDRESS")
 	assert.NotContains(t, out.String(), "REPORT_INTERVAL")
 
-	for _, want := range []string{"-i секунды", "-f путь", "-r\t", "-d строка", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "-audit-file-mode права", "(default 0600)", "AUDIT_FILE_MODE"} {
+	for _, want := range []string{"-i секунды", "-f путь", "-r\t", "-d строка", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "-audit-file-mode права", "(default 0600)", "AUDIT_FILE_MODE", "-log-level уровень", "(default info)", "LOG_LEVEL"} {
 		assert.Contains(t, out.String(), want)
 	}
 }
@@ -169,6 +170,7 @@ func TestLoadServerStorageFlags(t *testing.T) {
 
 			require.NoError(t, err)
 			tt.want.AuditFileMode = DefaultAuditFileMode
+			tt.want.LogLevel = DefaultLogLevel
 			assert.Equal(t, tt.want, cfg)
 		})
 	}
@@ -368,6 +370,45 @@ func TestLoadServerAuditURLErrorHidesValue(t *testing.T) {
 	require.Error(t, err)
 
 	assert.NotContains(t, out.String(), "hidden-part", "в URL может быть токен")
+}
+
+func TestLoadServerLogLevel(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{"по умолчанию", nil, nil, "info"},
+		{"флаг", []string{"--log-level=debug"}, nil, "debug"},
+		{"только env", nil, map[string]string{"LOG_LEVEL": "warn"}, "warn"},
+		{"регистр не важен", nil, map[string]string{"LOG_LEVEL": "DEBUG"}, "debug"},
+		{"env приоритетнее флага", []string{"--log-level", "debug"}, map[string]string{"LOG_LEVEL": "error"}, "error"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.LogLevel)
+		})
+	}
+}
+
+func TestLoadServerLogLevelErrors(t *testing.T) {
+	for _, value := range []string{"verbose", "fatal", "0"} {
+		t.Run(value, func(t *testing.T) {
+			var out bytes.Buffer
+
+			_, err := LoadServer([]string{"--log-level=" + value}, nil, &out)
+			require.Error(t, err)
+			assert.Contains(t, out.String(), errNotLogLevel.Error())
+
+			_, err = LoadServer(nil, envMap(map[string]string{"LOG_LEVEL": value}), io.Discard)
+			assert.ErrorIs(t, err, errNotLogLevel)
+		})
+	}
 }
 
 func TestLoadServerPprofAddress(t *testing.T) {

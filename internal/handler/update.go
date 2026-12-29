@@ -99,7 +99,7 @@ func (h *Handler) UpdateJSON(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) storageError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, models.ErrCounterOverflow) {
-		h.log.Warn("storage: counter overflow", zap.Error(err))
+		h.log.Debug("storage: counter overflow", zap.Error(err))
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}

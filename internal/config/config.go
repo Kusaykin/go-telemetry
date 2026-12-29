@@ -74,6 +74,11 @@ func (fs *flagSet) boolVar(dst *bool, name, env, usage string) {
 	fs.bindEnv(env, name)
 }
 
+func (fs *flagSet) logLevelVar(dst *string, name, env, usage string) {
+	fs.Var((*logLevelValue)(dst), name, usage)
+	fs.bindEnv(env, name)
+}
+
 func (fs *flagSet) fileModeVar(dst *os.FileMode, name, env, usage string) {
 	fs.Var((*fileModeValue)(dst), name, usage)
 	fs.bindEnv(env, name)
@@ -173,6 +178,7 @@ var (
 	errTooLarge       = errors.New("должно быть не больше")
 	errTooManySeconds = fmt.Errorf("должно быть не больше %d", maxSeconds)
 	errNotHTTPURL     = errors.New("ожидается полный URL вида http://host/path или https://host/path")
+	errNotLogLevel    = errors.New("ожидается debug, info, warn или error")
 	errNotFileMode    = errors.New("ожидаются восьмеричные права от 0600 до 0666 без права на исполнение, например 0640")
 )
 
@@ -297,6 +303,22 @@ func (v *fileModeValue) Set(s string) error {
 	*v = fileModeValue(mode)
 
 	return nil
+}
+
+type logLevelValue string
+
+func (v *logLevelValue) String() string {
+	return string(*v)
+}
+
+func (v *logLevelValue) Set(s string) error {
+	switch level := strings.ToLower(s); level {
+	case "debug", "info", "warn", "error":
+		*v = logLevelValue(level)
+		return nil
+	default:
+		return errNotLogLevel
+	}
 }
 
 func validateHTTPURL(s string) error {

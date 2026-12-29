@@ -118,7 +118,7 @@ func TestUpdatesLogsRejectReason(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			core, logs := observer.New(zapcore.WarnLevel)
+			core, logs := observer.New(zapcore.DebugLevel)
 			req := httptest.NewRequest(http.MethodPost, "/updates/", strings.NewReader(tt.body))
 			rec := httptest.NewRecorder()
 
@@ -303,7 +303,7 @@ func TestUpdatesLogIsBounded(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 			encoder := zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig())
-			log := zap.New(zapcore.NewCore(encoder, zapcore.AddSync(&out), zapcore.InfoLevel))
+			log := zap.New(zapcore.NewCore(encoder, zapcore.AddSync(&out), zapcore.DebugLevel))
 
 			store := repository.NewMemStorage()
 			router := handler.NewRouter(store, store, log, "", nil)
