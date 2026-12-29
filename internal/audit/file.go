@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sync"
 )
 
 // FileObserver дописывает события в конец файла, по одному JSON на строку.
 type FileObserver struct {
 	file *os.File
+
+	mu   sync.Mutex
 	torn bool
 }
 
@@ -49,7 +52,7 @@ func lastLineTorn(file *os.File) (bool, error) {
 }
 
 // Notify записывает событие отдельной строкой. Если прошлая запись оборвалась,
-// начинает с новой строки.
+// начинает с новой строки. Notify можно вызывать из нескольких горутин.
 func (o *FileObserver) Notify(_ context.Context, e Event) error {
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -57,6 +60,10 @@ func (o *FileObserver) Notify(_ context.Context, e Event) error {
 	}
 
 	line = append(line, '\n')
+
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
 	if o.torn {
 		line = append([]byte{'\n'}, line...)
 	}

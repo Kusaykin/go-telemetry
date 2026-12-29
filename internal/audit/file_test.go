@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,6 +46,35 @@ func TestFileObserver(t *testing.T) {
 			assert.Equal(t, tt.want, string(got))
 		})
 	}
+}
+
+func TestFileObserverConcurrentNotify(t *testing.T) {
+	const (
+		line       = `{"ts":1,"metrics":["Alloc"],"ip_address":"192.168.0.42"}` + "\n"
+		goroutines = 16
+		events     = 100
+	)
+
+	path := filepath.Join(t.TempDir(), "audit.log")
+	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+
+	o, err := NewFileObserver(path, 0o600)
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for range goroutines {
+		wg.Go(func() {
+			for range events {
+				assert.NoError(t, o.Notify(context.Background(), event(1)))
+			}
+		})
+	}
+	wg.Wait()
+	require.NoError(t, o.Close())
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, string(got) == "old\n"+strings.Repeat(line, goroutines*events), "строки не должны теряться и перемешиваться")
 }
 
 func TestFileObserverErrors(t *testing.T) {
