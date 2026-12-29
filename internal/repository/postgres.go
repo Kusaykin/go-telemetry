@@ -101,6 +101,8 @@ func applyMigrations(ctx context.Context, pool *pgxpool.Pool) (err error) {
 	return nil
 }
 
+// PostgresStorage хранит метрики в PostgreSQL. При временных ошибках повторяет запрос с
+// паузами retry.Delays, если это не приведёт к двойному учёту counter.
 type PostgresStorage struct {
 	db     *pgxpool.Pool
 	delays []time.Duration
@@ -109,6 +111,8 @@ type PostgresStorage struct {
 	stop     context.CancelFunc
 }
 
+// NewPostgresStorage подключается к БД по строке dsn и применяет миграции. Если БД
+// недоступна или миграция не прошла, возвращает ошибку.
 func NewPostgresStorage(ctx context.Context, dsn string) (*PostgresStorage, error) {
 	pool, err := openPool(ctx, dsn)
 	if err != nil {
@@ -226,6 +230,7 @@ const (
 		 ON CONFLICT (name) DO UPDATE SET delta = counters.delta + EXCLUDED.delta`
 )
 
+// UpdateGauge заменяет значение gauge.
 func (s *PostgresStorage) UpdateGauge(ctx context.Context, name string, value float64) error {
 	err := s.retry(ctx, func(ctx context.Context) error {
 		_, err := s.db.Exec(ctx, upsertGauge, name, value)
@@ -238,6 +243,8 @@ func (s *PostgresStorage) UpdateGauge(ctx context.Context, name string, value fl
 	return nil
 }
 
+// UpdateCounter прибавляет delta к counter и возвращает новое значение. При
+// переполнении возвращает models.ErrCounterOverflow.
 func (s *PostgresStorage) UpdateCounter(ctx context.Context, name string, delta int64) (int64, error) {
 	var value int64
 
@@ -251,6 +258,7 @@ func (s *PostgresStorage) UpdateCounter(ctx context.Context, name string, delta 
 	return value, nil
 }
 
+// UpdateBatch сохраняет пакет метрик в одной транзакции.
 func (s *PostgresStorage) UpdateBatch(ctx context.Context, metrics []models.Metrics) (err error) {
 	gauges, counters, err := models.Collapse(metrics)
 	if err != nil {
@@ -328,6 +336,7 @@ func counterError(err error) error {
 	return err
 }
 
+// Gauge возвращает значение gauge и false, если такой метрики нет.
 func (s *PostgresStorage) Gauge(ctx context.Context, name string) (float64, bool, error) {
 	var value float64
 
@@ -345,6 +354,7 @@ func (s *PostgresStorage) Gauge(ctx context.Context, name string) (float64, bool
 	return value, true, nil
 }
 
+// Counter возвращает значение counter и false, если такой метрики нет.
 func (s *PostgresStorage) Counter(ctx context.Context, name string) (int64, bool, error) {
 	var delta int64
 
@@ -362,6 +372,7 @@ func (s *PostgresStorage) Counter(ctx context.Context, name string) (int64, bool
 	return delta, true, nil
 }
 
+// Gauges возвращает все gauge по именам.
 func (s *PostgresStorage) Gauges(ctx context.Context) (map[string]float64, error) {
 	var gauges map[string]float64
 
@@ -376,6 +387,7 @@ func (s *PostgresStorage) Gauges(ctx context.Context) (map[string]float64, error
 	return gauges, nil
 }
 
+// Counters возвращает все counter по именам.
 func (s *PostgresStorage) Counters(ctx context.Context) (map[string]int64, error) {
 	var counters map[string]int64
 
@@ -413,10 +425,13 @@ func queryMap[V any](ctx context.Context, db *pgxpool.Pool, query string) (map[s
 	return result, nil
 }
 
+// PingContext проверяет соединение с БД.
 func (s *PostgresStorage) PingContext(ctx context.Context) error {
 	return s.db.Ping(ctx)
 }
 
+// Run ждёт отмены ctx, а затем прерывает паузы между повторами, чтобы они не
+// задерживали остановку сервера.
 func (s *PostgresStorage) Run(ctx context.Context) error {
 	<-ctx.Done()
 	s.stop()
@@ -424,6 +439,7 @@ func (s *PostgresStorage) Run(ctx context.Context) error {
 	return nil
 }
 
+// Close прерывает паузы между повторами и закрывает соединения с БД.
 func (s *PostgresStorage) Close() error {
 	s.stop()
 	s.db.Close()

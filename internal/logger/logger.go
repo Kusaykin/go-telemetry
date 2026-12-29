@@ -1,3 +1,4 @@
+// Package logger создаёт логгеры zap для сервера и агента.
 package logger
 
 import (
@@ -5,10 +6,13 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
+// NewJSON создаёт логгер с записями в JSON. Уровень level — debug, info, warn, error и
+// другие уровни zap. Частые одинаковые записи прореживаются.
 func NewJSON(level string) (*zap.Logger, error) {
 	return build(zap.NewProductionConfig(), level)
 }
 
+// NewConsole создаёт логгер с цветным выводом для чтения в терминале.
 func NewConsole(level string) (*zap.Logger, error) {
 	cfg := zap.NewDevelopmentConfig()
 	cfg.Development = false

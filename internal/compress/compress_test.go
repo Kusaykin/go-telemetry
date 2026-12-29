@@ -35,3 +35,39 @@ func TestCompress(t *testing.T) {
 		})
 	}
 }
+
+func TestReaderIsReusable(t *testing.T) {
+	for _, want := range []string{"first long body", "2", "", "third"} {
+		gz, err := compress.Compress([]byte(want))
+		require.NoError(t, err)
+
+		_, err = compress.GetReader(bytes.NewReader([]byte("not gzip")))
+		require.Error(t, err, "ошибка не должна портить распаковщик в пуле")
+
+		zr, err := compress.GetReader(bytes.NewReader(gz))
+		require.NoError(t, err)
+
+		got, err := io.ReadAll(zr)
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got))
+
+		compress.PutReader(zr)
+	}
+}
+
+func TestReaderIsReusableAfterPartialRead(t *testing.T) {
+	gz, err := compress.Compress(bytes.Repeat([]byte("metric "), 10000))
+	require.NoError(t, err)
+
+	for range 10 {
+		zr, err := compress.GetReader(bytes.NewReader(gz))
+		require.NoError(t, err)
+
+		head := make([]byte, 7)
+		_, err = io.ReadFull(zr, head)
+		require.NoError(t, err)
+		assert.Equal(t, "metric ", string(head))
+
+		compress.PutReader(zr)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"time"
 )
 
+// Значения по умолчанию и ограничения настроек агента.
 const (
 	DefaultPollInterval   = 2 * time.Second
 	DefaultReportInterval = 10 * time.Second
@@ -12,14 +13,21 @@ const (
 	MaxRateLimit          = 1024
 )
 
+// Agent — настройки агента.
 type Agent struct {
-	Address        string
-	PollInterval   time.Duration
+	// Address — адрес сервера в формате host:port.
+	Address string
+	// PollInterval — как часто собирать метрики.
+	PollInterval time.Duration
+	// ReportInterval — как часто отправлять отчёт.
 	ReportInterval time.Duration
-	Key            string
-	RateLimit      int
+	// Key — ключ подписи; пусто — без подписи.
+	Key string
+	// RateLimit — максимум одновременных запросов к серверу.
+	RateLimit int
 }
 
+// DefaultAgent возвращает настройки агента по умолчанию.
 func DefaultAgent() Agent {
 	return Agent{
 		Address:        DefaultAddress,
@@ -29,6 +37,8 @@ func DefaultAgent() Agent {
 	}
 }
 
+// LoadAgent читает настройки агента из аргументов args и переменных окружения. Если
+// lookup равен nil, переменные не читаются. Ошибки и справка выводятся в errOut.
 func LoadAgent(args []string, lookup LookupEnv, errOut io.Writer) (Agent, error) {
 	cfg := DefaultAgent()
 

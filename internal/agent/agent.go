@@ -1,3 +1,4 @@
+// Package agent собирает метрики runtime и системы и периодически отправляет их на сервер.
 package agent
 
 import (
@@ -10,6 +11,7 @@ import (
 	"go.uber.org/zap"
 )
 
+// Agent опрашивает метрики и отправляет отчёты на сервер. Создаётся через New.
 type Agent struct {
 	cfg          config.Agent
 	collector    *Collector
@@ -20,6 +22,7 @@ type Agent struct {
 
 const flushTimeout = 5 * time.Second
 
+// New создаёт агента по конфигурации cfg. Работу начинает Run.
 func New(cfg config.Agent, log *zap.Logger) *Agent {
 	return &Agent{
 		cfg:       cfg,
@@ -36,6 +39,9 @@ type report struct {
 	pollCount int64
 }
 
+// Run собирает метрики каждые PollInterval и отправляет отчёт каждые
+// ReportInterval, не больше RateLimit запросов одновременно. Блокируется до отмены
+// ctx, после чего отправляет последний отчёт; на завершение отводится 5 секунд.
 func (a *Agent) Run(ctx context.Context) {
 	a.log.Info("starting agent",
 		zap.String("address", a.cfg.Address),

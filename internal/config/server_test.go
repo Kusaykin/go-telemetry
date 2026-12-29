@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"flag"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -17,6 +18,8 @@ func TestDefaultServer(t *testing.T) {
 		StoreInterval:   300 * time.Second,
 		FileStoragePath: "metrics-db.json",
 		Restore:         false,
+		AuditFileMode:   0o600,
+		LogLevel:        "info",
 	}, DefaultServer())
 }
 
@@ -110,7 +113,7 @@ func TestLoadServerHelpListsEnv(t *testing.T) {
 	assert.Contains(t, out.String(), "ADDRESS")
 	assert.NotContains(t, out.String(), "REPORT_INTERVAL")
 
-	for _, want := range []string{"-i секунды", "-f путь", "-r\t", "-d строка", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN"} {
+	for _, want := range []string{"-i секунды", "-f путь", "-r\t", "-d строка", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "-audit-file-mode права", "(default 0600)", "AUDIT_FILE_MODE", "-log-level уровень", "(default info)", "LOG_LEVEL"} {
 		assert.Contains(t, out.String(), want)
 	}
 }
@@ -166,6 +169,8 @@ func TestLoadServerStorageFlags(t *testing.T) {
 			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
 
 			require.NoError(t, err)
+			tt.want.AuditFileMode = DefaultAuditFileMode
+			tt.want.LogLevel = DefaultLogLevel
 			assert.Equal(t, tt.want, cfg)
 		})
 	}
@@ -238,6 +243,198 @@ func TestLoadServerStorageErrors(t *testing.T) {
 			_, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
 
 			assert.Error(t, err)
+		})
+	}
+}
+
+func TestLoadServerAudit(t *testing.T) {
+	const (
+		file1 = "one.log"
+		file2 = "two.log"
+		url1  = "http://one:9090/audit"
+		url2  = "https://two/audit"
+	)
+
+	tests := []struct {
+		name     string
+		args     []string
+		env      map[string]string
+		wantFile string
+		wantURL  string
+	}{
+		{"флаги", []string{"--audit-file=" + file1, "--audit-url=" + url1}, nil, file1, url1},
+		{"флаги через пробел", []string{"--audit-file", file1, "--audit-url", url1}, nil, file1, url1},
+		{"только env", nil, map[string]string{"AUDIT_FILE": file2, "AUDIT_URL": url2}, file2, url2},
+		{
+			"env приоритетнее флагов",
+			[]string{"--audit-file=" + file1, "--audit-url=" + url1},
+			map[string]string{"AUDIT_FILE": file2, "AUDIT_URL": url2},
+			file2, url2,
+		},
+		{"только файл", []string{"--audit-file=" + file1}, nil, file1, ""},
+		{"только URL", []string{"--audit-url=" + url1}, nil, "", url1},
+		{"пустые значения", []string{"--audit-file=", "--audit-url="}, map[string]string{"AUDIT_FILE": "", "AUDIT_URL": ""}, "", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantFile, cfg.AuditFile)
+			assert.Equal(t, tt.wantURL, cfg.AuditURL)
+		})
+	}
+}
+
+func TestLoadServerAuditFileMode(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want os.FileMode
+	}{
+		{"по умолчанию", nil, nil, 0o600},
+		{"флаг", []string{"--audit-file-mode=0640"}, nil, 0o640},
+		{"без ведущего нуля", []string{"--audit-file-mode", "644"}, nil, 0o644},
+		{"только env", nil, map[string]string{"AUDIT_FILE_MODE": "0660"}, 0o660},
+		{"env приоритетнее флага", []string{"--audit-file-mode=0640"}, map[string]string{"AUDIT_FILE_MODE": "0600"}, 0o600},
+		{"пустой env игнорируется", []string{"--audit-file-mode=0640"}, map[string]string{"AUDIT_FILE_MODE": ""}, 0o640},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.AuditFileMode)
+		})
+	}
+}
+
+func TestLoadServerAuditFileModeErrors(t *testing.T) {
+	for name, value := range map[string]string{
+		"не число":                 "rw-------",
+		"не восьмеричное":          "0680",
+		"отрицательное":            "-600",
+		"слишком большое":          "77777777777777777777777",
+		"ноль":                     "0",
+		"владелец не может писать": "0440",
+		"владелец не может читать": "0200",
+		"право на исполнение":      "0700",
+		"специальные биты":         "4600",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			_, err := LoadServer([]string{"--audit-file-mode=" + value}, nil, &out)
+			require.Error(t, err)
+			assert.Contains(t, out.String(), errNotFileMode.Error())
+
+			_, err = LoadServer(nil, envMap(map[string]string{"AUDIT_FILE_MODE": value}), io.Discard)
+			assert.ErrorIs(t, err, errNotFileMode)
+		})
+	}
+}
+
+func TestLoadServerAuditURLErrors(t *testing.T) {
+	for _, value := range []string{"localhost:9090", "/audit", "ftp://host/audit", "http://", "http://:9090/audit", "http://host:port/"} {
+		t.Run(value, func(t *testing.T) {
+			for source, load := range map[string]func(io.Writer) error{
+				"флаг": func(out io.Writer) error {
+					_, err := LoadServer([]string{"--audit-url=" + value}, nil, out)
+					return err
+				},
+				"env": func(out io.Writer) error {
+					_, err := LoadServer(nil, envMap(map[string]string{"AUDIT_URL": value}), out)
+					return err
+				},
+			} {
+				var out bytes.Buffer
+				err := load(&out)
+
+				require.ErrorIs(t, err, errNotHTTPURL, source)
+				assert.Equal(t, err.Error()+"\n", out.String(), source)
+			}
+		})
+	}
+}
+
+func TestLoadServerAuditURLErrorHidesValue(t *testing.T) {
+	const value = "htp://host/audit?id=hidden-part"
+
+	var out bytes.Buffer
+	_, err := LoadServer([]string{"--audit-url=" + value}, nil, &out)
+	require.Error(t, err)
+	_, err = LoadServer(nil, envMap(map[string]string{"AUDIT_URL": value}), &out)
+	require.Error(t, err)
+
+	assert.NotContains(t, out.String(), "hidden-part", "в URL может быть токен")
+}
+
+func TestLoadServerLogLevel(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{"по умолчанию", nil, nil, "info"},
+		{"флаг", []string{"--log-level=debug"}, nil, "debug"},
+		{"только env", nil, map[string]string{"LOG_LEVEL": "warn"}, "warn"},
+		{"регистр не важен", nil, map[string]string{"LOG_LEVEL": "DEBUG"}, "debug"},
+		{"env приоритетнее флага", []string{"--log-level", "debug"}, map[string]string{"LOG_LEVEL": "error"}, "error"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.LogLevel)
+		})
+	}
+}
+
+func TestLoadServerLogLevelErrors(t *testing.T) {
+	for _, value := range []string{"verbose", "fatal", "0"} {
+		t.Run(value, func(t *testing.T) {
+			var out bytes.Buffer
+
+			_, err := LoadServer([]string{"--log-level=" + value}, nil, &out)
+			require.Error(t, err)
+			assert.Contains(t, out.String(), errNotLogLevel.Error())
+
+			_, err = LoadServer(nil, envMap(map[string]string{"LOG_LEVEL": value}), io.Discard)
+			assert.ErrorIs(t, err, errNotLogLevel)
+		})
+	}
+}
+
+func TestLoadServerPprofAddress(t *testing.T) {
+	const (
+		addr1 = "localhost:6060"
+		addr2 = "localhost:7070"
+	)
+
+	tests := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{"по умолчанию выключен", nil, nil, ""},
+		{"флаг", []string{"--pprof-address=" + addr1}, nil, addr1},
+		{"только env", nil, map[string]string{"PPROF_ADDRESS": addr2}, addr2},
+		{"env приоритетнее флага", []string{"--pprof-address", addr1}, map[string]string{"PPROF_ADDRESS": addr2}, addr2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadServer(tt.args, envMap(tt.env), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.PprofAddress)
 		})
 	}
 }

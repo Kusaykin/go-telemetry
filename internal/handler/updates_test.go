@@ -3,13 +3,17 @@ package handler_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/Kusaykin/go-telemetry/internal/compress"
 	"github.com/Kusaykin/go-telemetry/internal/handler"
 	models "github.com/Kusaykin/go-telemetry/internal/model"
+	"github.com/Kusaykin/go-telemetry/internal/repository"
 	"github.com/Kusaykin/go-telemetry/internal/sign"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -114,11 +118,11 @@ func TestUpdatesLogsRejectReason(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			core, logs := observer.New(zapcore.WarnLevel)
+			core, logs := observer.New(zapcore.DebugLevel)
 			req := httptest.NewRequest(http.MethodPost, "/updates/", strings.NewReader(tt.body))
 			rec := httptest.NewRecorder()
 
-			handler.NewRouter(newFakeStorage(), nil, zap.New(core), "").ServeHTTP(rec, req)
+			handler.NewRouter(newFakeStorage(), nil, zap.New(core), "", nil).ServeHTTP(rec, req)
 
 			entries := logs.FilterMessage("updates: batch rejected").All()
 			require.Len(t, entries, 1)
@@ -150,7 +154,7 @@ func TestUpdatesGzip(t *testing.T) {
 	req.Header.Set("Content-Encoding", "gzip")
 	rec := httptest.NewRecorder()
 
-	handler.NewRouter(store, nil, zap.NewNop(), "").ServeHTTP(rec, req)
+	handler.NewRouter(store, nil, zap.NewNop(), "", nil).ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, int64(5), store.counters["PollCount"])
@@ -184,7 +188,7 @@ func TestUpdatesSigned(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 
-			handler.NewRouter(store, nil, zap.NewNop(), key).ServeHTTP(rec, req)
+			handler.NewRouter(store, nil, zap.NewNop(), key, nil).ServeHTTP(rec, req)
 
 			require.Equal(t, tt.want, rec.Code)
 			assert.Equal(t, tt.wantDelta, store.counters["PollCount"])
@@ -224,12 +228,93 @@ func TestRouterUnsignedWithKey(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 
-			handler.NewRouter(store, nil, zap.NewNop(), key).ServeHTTP(rec, req)
+			handler.NewRouter(store, nil, zap.NewNop(), key, nil).ServeHTTP(rec, req)
 
 			require.Equal(t, tt.want, rec.Code)
 			assert.Equal(t, 12.5, store.gauges["Alloc"], "неподписанный запрос не должен менять метрики")
 			assert.True(t, sign.Verify(rec.Body.Bytes(), []byte(key), rec.Header().Get(sign.Header)),
 				"ответ должен быть подписан")
+		})
+	}
+}
+
+func TestUpdatesConcurrentRequestsDoNotMix(t *testing.T) {
+	const (
+		key      = "concurrent-test"
+		clients  = 16
+		requests = 50
+	)
+
+	store := repository.NewMemStorage()
+	router := handler.NewRouter(store, store, zap.NewNop(), key, nil)
+
+	var wg sync.WaitGroup
+	for c := range clients {
+		wg.Go(func() {
+			for i := range requests {
+				id := fmt.Sprintf("m%d_%d_%s", c, i, strings.Repeat("x", (c*7+i)%100))
+				body := []byte(fmt.Sprintf(`[{"id":%q,"type":"gauge","value":%d},{"id":"c%d","type":"counter","delta":1}]`, id, c*1000+i, c))
+				zipped, err := compress.Compress(body)
+				if !assert.NoError(t, err) {
+					return
+				}
+
+				req := httptest.NewRequest(http.MethodPost, "/updates/", bytes.NewReader(zipped))
+				req.Header.Set("Content-Encoding", "gzip")
+				req.Header.Set(sign.Header, sign.Sum(body, []byte(key)))
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				assert.Equal(t, http.StatusOK, rec.Code)
+
+				value, ok, err := store.Gauge(t.Context(), id)
+				assert.NoError(t, err)
+				assert.True(t, ok, id)
+				assert.Equal(t, float64(c*1000+i), value)
+			}
+		})
+	}
+	wg.Wait()
+
+	counters, err := store.Counters(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, counters, clients)
+	for name, value := range counters {
+		assert.EqualValues(t, requests, value, name)
+	}
+
+	gauges, err := store.Gauges(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, gauges, clients*requests)
+}
+
+func TestUpdatesLogIsBounded(t *testing.T) {
+	long := strings.Repeat("ж", 100_000)
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"мусор после JSON", `[]` + long},
+		{"длинный id", `[{"id":"` + long + `","type":"gauge","value":1}]`},
+		{"длинный тип", `[{"id":"Alloc","type":"` + long + `","value":1}]`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			encoder := zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig())
+			log := zap.New(zapcore.NewCore(encoder, zapcore.AddSync(&out), zapcore.DebugLevel))
+
+			store := repository.NewMemStorage()
+			router := handler.NewRouter(store, store, log, "", nil)
+
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/updates/", strings.NewReader(tt.body)))
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, out.String(), "updates: batch rejected")
+			assert.Less(t, out.Len(), 2048, "размер лога не должен зависеть от тела запроса")
+			assert.NotContains(t, out.String(), `\ufffd`, "символ не должен обрезаться посередине")
 		})
 	}
 }

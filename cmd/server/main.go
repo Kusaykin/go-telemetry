@@ -1,3 +1,4 @@
+// Команда server принимает метрики по HTTP и хранит их в памяти, файле или PostgreSQL.
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Kusaykin/go-telemetry/internal/audit"
 	"github.com/Kusaykin/go-telemetry/internal/config"
 	"github.com/Kusaykin/go-telemetry/internal/handler"
 	"github.com/Kusaykin/go-telemetry/internal/logger"
@@ -21,8 +23,9 @@ import (
 )
 
 const (
-	shutdownTimeout = 5 * time.Second
-	dbStartTimeout  = 10 * time.Second
+	shutdownTimeout   = 5 * time.Second
+	auditCloseTimeout = 5 * time.Second
+	dbStartTimeout    = 10 * time.Second
 )
 
 func main() {
@@ -31,7 +34,7 @@ func main() {
 		os.Exit(config.ExitCode(err))
 	}
 
-	log, err := logger.NewJSON("info")
+	log, err := logger.NewJSON(cfg.LogLevel)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -53,6 +56,12 @@ type storage interface {
 }
 
 func run(ctx context.Context, cfg config.Server, log *zap.Logger) error {
+	auditor, err := openAudit(cfg, log)
+	if err != nil {
+		return err
+	}
+	defer closeAudit(auditor, log)
+
 	store, db, err := openStorage(ctx, cfg, log)
 	if err != nil {
 		return err
@@ -60,7 +69,7 @@ func run(ctx context.Context, cfg config.Server, log *zap.Logger) error {
 
 	logStartup(cfg, log)
 
-	srv := newServer(cfg, store, db, log)
+	srv := newServer(cfg, store, db, log, auditor)
 
 	var handlers inflight
 	srv.Handler = handlers.wrap(srv.Handler)
@@ -81,6 +90,10 @@ func run(ctx context.Context, cfg config.Server, log *zap.Logger) error {
 	g.Go(func() error {
 		return store.Run(gctx)
 	})
+
+	if cfg.PprofAddress != "" {
+		servePprof(gctx, g, cfg.PprofAddress)
+	}
 
 	g.Go(func() error {
 		<-gctx.Done()
@@ -167,12 +180,97 @@ func openStorage(ctx context.Context, cfg config.Server, log *zap.Logger) (stora
 	return store, store, nil
 }
 
+func openAudit(cfg config.Server, log *zap.Logger) (*audit.Publisher, error) {
+	publisher := audit.NewPublisher(log)
+
+	if cfg.AuditFile != "" {
+		file, err := audit.NewFileObserver(cfg.AuditFile, cfg.AuditFileMode)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := checkAuditFile(cfg, file); err != nil {
+			return nil, errors.Join(err, file.Close())
+		}
+
+		warnAuditFileMode(cfg, file, log)
+
+		publisher.Subscribe("file", file)
+	}
+
+	if cfg.AuditURL != "" {
+		publisher.Subscribe("url", audit.NewHTTPObserver(cfg.AuditURL))
+	}
+
+	return publisher, nil
+}
+
+// checkAuditFile проверяет, что аудит не пишется в файл метрик или в его
+// временный файл: хранилище перезаписывает оба при каждом сохранении. Сравнивается
+// уже открытый файл аудита: путь к нему после открытия могли подменить.
+func checkAuditFile(cfg config.Server, observer *audit.FileObserver) error {
+	if selectStorage(cfg) != storageFile {
+		return nil
+	}
+
+	auditFile, err := observer.Stat()
+	if err != nil {
+		return fmt.Errorf("check audit file: %w", err)
+	}
+
+	for _, path := range []string{cfg.FileStoragePath, repository.TempPath(cfg.FileStoragePath)} {
+		storageFile, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+
+		if os.SameFile(storageFile, auditFile) {
+			return fmt.Errorf("audit file %s conflicts with metrics storage file %s", cfg.AuditFile, path)
+		}
+	}
+
+	return nil
+}
+
+// warnAuditFileMode предупреждает, если права существующего файла аудита шире
+// заданных. Сами права не меняются.
+func warnAuditFileMode(cfg config.Server, observer *audit.FileObserver, log *zap.Logger) {
+	info, err := observer.Stat()
+	if err != nil {
+		log.Warn("check audit file permissions", zap.Error(err))
+		return
+	}
+
+	mode := info.Mode()
+	if !mode.IsRegular() || mode.Perm()&^cfg.AuditFileMode == 0 {
+		return
+	}
+
+	log.Warn("audit file permissions are wider than configured",
+		zap.String("audit_file", cfg.AuditFile),
+		zap.String("mode", fmt.Sprintf("%04o", uint32(mode.Perm()))),
+		zap.String("configured_mode", fmt.Sprintf("%04o", uint32(cfg.AuditFileMode))),
+	)
+}
+
+func closeAudit(publisher *audit.Publisher, log *zap.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), auditCloseTimeout)
+	defer cancel()
+
+	if err := publisher.Close(ctx); err != nil {
+		log.Error("close audit", zap.Error(err))
+	}
+}
+
 func logStartup(cfg config.Server, log *zap.Logger) {
 	kind := selectStorage(cfg)
 	fields := []zap.Field{
 		zap.String("address", cfg.Address),
 		zap.String("storage", string(kind)),
 		zap.Bool("signing", cfg.Key != ""),
+		zap.String("audit_file", cfg.AuditFile),
+		zap.Bool("audit_url", cfg.AuditURL != ""),
+		zap.String("pprof_address", cfg.PprofAddress),
 	}
 
 	fileFields := []zap.Field{
@@ -199,9 +297,9 @@ func fileSettingsChanged(cfg config.Server) bool {
 		cfg.Restore != config.DefaultRestore
 }
 
-func newServer(cfg config.Server, store handler.Storage, db handler.Pinger, log *zap.Logger) *http.Server {
+func newServer(cfg config.Server, store handler.Storage, db handler.Pinger, log *zap.Logger, auditor handler.Auditor) *http.Server {
 	return &http.Server{
 		Addr:    cfg.Address,
-		Handler: handler.NewRouter(store, db, log, cfg.Key),
+		Handler: handler.NewRouter(store, db, log, cfg.Key, auditor),
 	}
 }

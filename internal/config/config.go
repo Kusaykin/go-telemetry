@@ -1,3 +1,5 @@
+// Package config загружает настройки сервера и агента из флагов и переменных
+// окружения. Переменная окружения приоритетнее флага, флаг — значения по умолчанию.
 package config
 
 import (
@@ -6,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -13,6 +17,7 @@ import (
 )
 
 const (
+	// DefaultAddress — адрес сервера по умолчанию.
 	DefaultAddress    = "localhost:8080"
 	addressUsage      = "адрес эндпоинта HTTP-сервера"
 	envAddress        = "ADDRESS"
@@ -23,6 +28,7 @@ const (
 	keyUsage          = "`ключ` для подписи данных HMAC-SHA256 (пусто — без подписи)"
 )
 
+// LookupEnv ищет переменную окружения по имени. Обычно это os.LookupEnv.
 type LookupEnv func(key string) (string, bool)
 
 type flagSet struct {
@@ -65,6 +71,16 @@ func (fs *flagSet) boundedIntVar(dst *int, name, env, usage string, limit int) {
 
 func (fs *flagSet) boolVar(dst *bool, name, env, usage string) {
 	fs.BoolVar(dst, name, *dst, usage)
+	fs.bindEnv(env, name)
+}
+
+func (fs *flagSet) logLevelVar(dst *string, name, env, usage string) {
+	fs.Var((*logLevelValue)(dst), name, usage)
+	fs.bindEnv(env, name)
+}
+
+func (fs *flagSet) fileModeVar(dst *os.FileMode, name, env, usage string) {
+	fs.Var((*fileModeValue)(dst), name, usage)
 	fs.bindEnv(env, name)
 }
 
@@ -136,6 +152,8 @@ func (fs *flagSet) applyEnv(lookup LookupEnv) error {
 	return nil
 }
 
+// ExitCode возвращает код завершения программы для ошибки загрузки настроек: 0, если
+// ошибки нет или запрошена справка, иначе 2.
 func ExitCode(err error) int {
 	if err == nil || errors.Is(err, flag.ErrHelp) {
 		return 0
@@ -159,6 +177,9 @@ var (
 	errNegative       = errors.New("не должно быть отрицательным")
 	errTooLarge       = errors.New("должно быть не больше")
 	errTooManySeconds = fmt.Errorf("должно быть не больше %d", maxSeconds)
+	errNotHTTPURL     = errors.New("ожидается полный URL вида http://host/path или https://host/path")
+	errNotLogLevel    = errors.New("ожидается debug, info, warn или error")
+	errNotFileMode    = errors.New("ожидаются восьмеричные права от 0600 до 0666 без права на исполнение, например 0640")
 )
 
 func (v *secondsValue) Set(s string) error {
@@ -263,4 +284,48 @@ func (v *boundedIntValue) Set(s string) error {
 
 func (v *boundedIntValue) errTooLarge() error {
 	return fmt.Errorf("%w %d", errTooLarge, v.limit)
+}
+
+// fileModeValue — права создаваемого файла. Владельцу нужны чтение и запись, иначе
+// сервер не откроет свой же файл после перезапуска.
+type fileModeValue os.FileMode
+
+func (v *fileModeValue) String() string {
+	return fmt.Sprintf("%04o", uint32(*v))
+}
+
+func (v *fileModeValue) Set(s string) error {
+	mode, err := strconv.ParseUint(s, 8, 32)
+	if err != nil || mode&0o600 != 0o600 || mode&^0o666 != 0 {
+		return errNotFileMode
+	}
+
+	*v = fileModeValue(mode)
+
+	return nil
+}
+
+type logLevelValue string
+
+func (v *logLevelValue) String() string {
+	return string(*v)
+}
+
+func (v *logLevelValue) Set(s string) error {
+	switch level := strings.ToLower(s); level {
+	case "debug", "info", "warn", "error":
+		*v = logLevelValue(level)
+		return nil
+	default:
+		return errNotLogLevel
+	}
+}
+
+func validateHTTPURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errNotHTTPURL
+	}
+
+	return nil
 }

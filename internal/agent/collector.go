@@ -16,12 +16,13 @@ import (
 	models "github.com/Kusaykin/go-telemetry/internal/model"
 )
 
-// метрики которых нет в runtime.MemStats.
+// Имена метрик, которых нет в runtime.MemStats.
 const (
 	PollCountName   = "PollCount"
 	RandomValueName = "RandomValue"
 )
 
+// Имена системных метрик. К CPUUtilizationPrefix добавляется номер ядра, начиная с 1.
 const (
 	TotalMemoryName        = "TotalMemory"
 	FreeMemoryName         = "FreeMemory"
@@ -29,6 +30,7 @@ const (
 	systemGaugesWithoutCPU = 2
 )
 
+// Collector хранит последние собранные метрики. Методы безопасны для параллельного вызова.
 type Collector struct {
 	mu        sync.Mutex
 	runtime   map[string]float64
@@ -36,10 +38,12 @@ type Collector struct {
 	pollCount int64
 }
 
+// NewCollector создаёт сборщик без метрик.
 func NewCollector() *Collector {
 	return &Collector{}
 }
 
+// Poll обновляет метрики runtime и RandomValue и увеличивает PollCount на единицу.
 func (c *Collector) Poll() {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
@@ -83,6 +87,8 @@ func (c *Collector) Poll() {
 	c.runtime = gauges
 }
 
+// PollSystem обновляет метрики памяти и загрузки каждого ядра. Если часть метрик
+// получить не удалось, сохраняет остальные и возвращает ошибку.
 func (c *Collector) PollSystem(ctx context.Context) error {
 	var errs []error
 
@@ -116,6 +122,9 @@ func (c *Collector) PollSystem(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// TakeSnapshot возвращает собранные метрики и значение PollCount, а сам счётчик
+// обнуляет. Если отправить метрики не удалось, значение нужно вернуть через
+// RestorePollCount.
 func (c *Collector) TakeSnapshot() ([]models.Metrics, int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -144,6 +153,7 @@ func (c *Collector) TakeSnapshot() ([]models.Metrics, int64) {
 	return snapshot, pollCount
 }
 
+// PollCount возвращает число опросов с последнего TakeSnapshot.
 func (c *Collector) PollCount() int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -151,6 +161,7 @@ func (c *Collector) PollCount() int64 {
 	return c.pollCount
 }
 
+// RestorePollCount прибавляет к счётчику опросы, которые не удалось отправить.
 func (c *Collector) RestorePollCount(delta int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -2,9 +2,11 @@ package middleware
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 
+	"github.com/Kusaykin/go-telemetry/internal/bufpool"
 	"github.com/Kusaykin/go-telemetry/internal/sign"
 )
 
@@ -40,6 +42,8 @@ func (w *hashResponseWriter) flush(key []byte) error {
 	return err
 }
 
+// SignResponse подписывает тело ответа ключом key и передаёт подпись в заголовке
+// HashSHA256. Ответ отправляется клиенту только после завершения обработчика.
 func SignResponse(key []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +55,9 @@ func SignResponse(key []byte) func(http.Handler) http.Handler {
 	}
 }
 
-func VerifyRequest(key []byte) func(http.Handler) http.Handler {
+// VerifyRequest проверяет подпись тела запроса из заголовка HashSHA256 и отвечает 400,
+// если её нет или она неверна. Тело больше limit байт отклоняется с 413 до проверки.
+func VerifyRequest(key []byte, limit int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			sum := r.Header.Get(sign.Header)
@@ -60,12 +66,21 @@ func VerifyRequest(key []byte) func(http.Handler) http.Handler {
 				return
 			}
 
-			body, err := io.ReadAll(r.Body)
-			if err != nil {
+			buf := bufpool.Get()
+			defer bufpool.Put(buf)
+
+			if _, err := buf.ReadFrom(http.MaxBytesReader(w, r.Body, limit)); err != nil {
+				var maxBytesErr *http.MaxBytesError
+				if errors.As(err, &maxBytesErr) {
+					http.Error(w, "request body is too large", http.StatusRequestEntityTooLarge)
+					return
+				}
+
 				http.Error(w, "cannot read request body", http.StatusBadRequest)
 				return
 			}
 
+			body := buf.Bytes()
 			if !sign.Verify(body, key, sum) {
 				http.Error(w, "invalid "+sign.Header, http.StatusBadRequest)
 				return

@@ -3,6 +3,7 @@ package agent
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"math"
 	"net"
@@ -169,6 +170,28 @@ func TestSendBatchServerError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
 	assert.Len(t, ts.Requests(), 1)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestNewClientIgnoresDefaultTransport(t *testing.T) {
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("запрос ушёл через http.DefaultTransport")
+	})
+
+	ts, client := newTestServer(t, http.StatusOK)
+
+	require.NoError(t, client.SendBatch(t.Context(), []models.Metrics{gauge("Alloc", 1)}))
+	assert.Len(t, ts.Requests(), 1)
+
+	transport, ok := client.rest.GetClient().Transport.(*http.Transport)
+	require.True(t, ok)
+	assert.NotNil(t, transport.Proxy, "прокси из переменных окружения должен работать")
+	assert.Equal(t, idleConnTimeout, transport.IdleConnTimeout)
 }
 
 func refuseDials(c *Client, n int32) *atomic.Int32 {

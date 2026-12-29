@@ -17,6 +17,8 @@ import (
 	models "github.com/Kusaykin/go-telemetry/internal/model"
 )
 
+// FileStorage хранит метрики в памяти и сохраняет их в JSON-файл. Чтение наследует от
+// MemStorage.
 type FileStorage struct {
 	*MemStorage
 
@@ -28,6 +30,9 @@ type FileStorage struct {
 	saveMu sync.Mutex
 }
 
+// NewFileStorage создаёт хранилище с файлом path. При interval, равном 0, файл
+// сохраняется после каждого обновления, иначе — периодически в Run. Если restore равен
+// true, загружает метрики из файла. Пустой path отключает работу с файлом.
 func NewFileStorage(path string, interval time.Duration, restore bool, log *zap.Logger) (*FileStorage, error) {
 	if interval < 0 {
 		return nil, fmt.Errorf("store interval must not be negative: %s", interval)
@@ -85,6 +90,7 @@ func checkPath(path string) error {
 	return nil
 }
 
+// UpdateGauge заменяет значение gauge.
 func (s *FileStorage) UpdateGauge(ctx context.Context, name string, value float64) error {
 	if err := s.MemStorage.UpdateGauge(ctx, name, value); err != nil {
 		return err
@@ -96,6 +102,7 @@ func (s *FileStorage) UpdateGauge(ctx context.Context, name string, value float6
 	return nil
 }
 
+// UpdateCounter прибавляет delta к counter и возвращает новое значение.
 func (s *FileStorage) UpdateCounter(ctx context.Context, name string, delta int64) (int64, error) {
 	value, err := s.MemStorage.UpdateCounter(ctx, name, delta)
 	if err != nil {
@@ -108,6 +115,7 @@ func (s *FileStorage) UpdateCounter(ctx context.Context, name string, delta int6
 	return value, nil
 }
 
+// UpdateBatch сохраняет пакет метрик целиком или, при ошибке, не сохраняет ничего.
 func (s *FileStorage) UpdateBatch(ctx context.Context, metrics []models.Metrics) error {
 	if len(metrics) == 0 {
 		return nil
@@ -141,6 +149,8 @@ func (s *FileStorage) saveAndLog() {
 	}
 }
 
+// Run сохраняет изменённые метрики в файл с заданным интервалом до отмены ctx. Если
+// периодическое сохранение не нужно, сразу возвращает nil.
 func (s *FileStorage) Run(ctx context.Context) error {
 	if s.syncWrite() || s.path == "" {
 		return nil
@@ -163,6 +173,7 @@ func (s *FileStorage) Run(ctx context.Context) error {
 	}
 }
 
+// Save записывает все метрики в файл. Файл заменяется целиком, поэтому сбой его не портит.
 func (s *FileStorage) Save() error {
 	if s.path == "" {
 		return nil
@@ -189,13 +200,22 @@ func (s *FileStorage) Save() error {
 	return nil
 }
 
-// Close сохраняет метрики при штатном завершении сервера.
+// Close сохраняет метрики, если они изменились с прошлого сохранения.
 func (s *FileStorage) Close() error {
+	if !s.dirty.Load() {
+		return nil
+	}
+
 	return s.Save()
 }
 
+// TempPath возвращает путь временного файла, через который FileStorage сохраняет path.
+func TempPath(path string) string {
+	return path + ".tmp"
+}
+
 func writeFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
-	tmpPath := path + ".tmp"
+	tmpPath := TempPath(path)
 
 	tmp, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
